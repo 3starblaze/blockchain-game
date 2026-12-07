@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "description": "Prototype of a slot machine with an astrology theme. The game runs in the browser. Bets and payouts run on Ethereum.",
   "workspaces": [
-    "packages/game-core"
+    "packages/game-core",
+    "contracts"
   ],
   "scripts": {
     "test": "npm run test --workspaces --if-present",

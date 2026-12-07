@@ -1,0 +1,31 @@
+{
+  "name": "@zodiac/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Solidity contracts for Zodiac Slots: the casino and the drand beacon.",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
+    "relayer:local": "hardhat run scripts/relayer.ts --network localhost"
+  },
+  "dependencies": {
+    "@zodiac/game-core": "0.1.0"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-network-helpers": "^1.1.0",
+    "@nomicfoundation/hardhat-viem": "^2.1.0",
+    "@types/chai": "^4.3.20",
+    "@types/chai-as-promised": "^7.1.8",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.0.0",
+    "chai": "^4.5.0",
+    "chai-as-promised": "^7.1.2",
+    "hardhat": "^2.30.0",
+    "solc": "0.8.28",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3",
+    "viem": "^2.58.10"
+  }
+}

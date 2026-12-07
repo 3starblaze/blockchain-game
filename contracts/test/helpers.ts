@@ -1,6 +1,6 @@
 import hre from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
-import { type Hex } from "viem";
+import { parseEther, type Hex } from "viem";
 import { LocalBeacon } from "@zodiac/game-core";
 
 export const PERIOD = 3n;
@@ -24,4 +24,15 @@ export async function deployBeacon() {
   }
 
   return { beacon, owner, relayer, alice, bob, publicClient, genesis, local, publishRound };
+}
+
+/** Deploys the beacon and a casino with a bankroll of 100 ETH (or `bankroll`). */
+export async function deployCasino(opts: { bankroll?: bigint } = {}) {
+  const ctx = await deployBeacon();
+  const slots = await hre.viem.deployContract(
+    "ZodiacSlots",
+    [ctx.beacon.address, parseEther("0.001"), parseEther("0.1")],
+    { value: opts.bankroll ?? parseEther("100") },
+  );
+  return { ...ctx, slots };
 }

@@ -1,0 +1,19 @@
+{
+  "name": "@zodiac/game-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Game rules for Zodiac Slots. The app, the contract tests and the relayer share this code.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

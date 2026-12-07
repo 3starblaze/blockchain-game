@@ -1,0 +1,12 @@
+node_modules/
+dist/
+storybook-static/
+coverage/
+*.log
+.env
+.DS_Store
+
+# Hardhat
+contracts/artifacts/
+contracts/cache/
+contracts/typechain-types/

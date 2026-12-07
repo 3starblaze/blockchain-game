@@ -1,0 +1,13 @@
+{
+  "name": "zodiac-slots",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Prototype of a slot machine with an astrology theme. The game runs in the browser. Bets and payouts run on Ethereum.",
+  "workspaces": [
+    "packages/game-core"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "build:core": "npm run build -w @zodiac/game-core"
+  }
+}

@@ -8,7 +8,9 @@
     "test": "hardhat test",
     "node": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
-    "relayer:local": "hardhat run scripts/relayer.ts --network localhost"
+    "relayer:local": "hardhat run scripts/relayer.ts --network localhost",
+    "typecheck": "hardhat compile && tsc --noEmit",
+    "export-abi": "hardhat run scripts/export-abi.ts"
   },
   "dependencies": {
     "@zodiac/game-core": "0.1.0"

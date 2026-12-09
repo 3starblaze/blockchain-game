@@ -1,6 +1,7 @@
 import type { CasinoEvent } from "@zodiac/game-core";
 import type { Hex } from "viem";
 import type { LedgerEntry } from "./types";
+import { formatEth } from "@/lib/format";
 
 let counter = 0;
 
@@ -21,7 +22,7 @@ export function ledgerEntryFromEvent(e: CasinoEvent, time = Date.now(), txHash?:
         from: "Player casino balance",
         to: "Open bet",
         amount: e.amount,
-        note: `Bet #${e.betId} waits for drand round ${e.round}. Bankroll locks ${e.locked} wei for the highest win.`,
+        note: `Bet #${e.betId} waits for drand round ${e.round}. The bankroll locks ${formatEth(e.locked, 6)} ETH for the top win.`,
       };
     case "SpinSettled":
       return {

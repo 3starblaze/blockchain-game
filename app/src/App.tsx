@@ -100,7 +100,7 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
         </div>
       </header>
 
-      <main className="grid gap-4 lg:grid-cols-[1fr_380px]">
+      <main className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <section className="space-y-4">
           <Card className="overflow-hidden p-0">
             <SlotStage

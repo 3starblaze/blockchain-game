@@ -118,7 +118,8 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
             bet={m.bet}
             minBet={s?.minBet ?? 10n ** 15n}
             maxBet={s?.maxBet ?? 10n ** 17n}
-            balance={s?.casinoBalance}
+            // On Ethereum, a spin can take the bet from the wallet (depositAndSpin).
+            balance={s ? s.casinoBalance + (mode === "ethereum" ? s.walletBalance : 0n) : undefined}
             disabled={busy || !m.connected}
             spinning={busy}
             autoSpins={m.autoSpins}

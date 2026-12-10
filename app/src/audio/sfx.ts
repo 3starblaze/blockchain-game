@@ -51,7 +51,12 @@ export class Sfx {
   /** Call in a user gesture handler. */
   unlock() {
     if (!this.ctx) {
-      this.ctx = this.factory();
+      try {
+        this.ctx = this.factory();
+      } catch {
+        // No Web Audio, for example in tests. The game runs without sound.
+        return;
+      }
       this.master = this.ctx.createGain();
       this.master.gain.value = this._muted ? 0 : this._volume;
       this.master.connect(this.ctx.destination);

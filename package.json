@@ -10,6 +10,13 @@
   ],
   "scripts": {
     "test": "npm run test --workspaces --if-present",
-    "build:core": "npm run build -w @zodiac/game-core"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev": "npm run dev -w @zodiac/app",
+    "build": "npm run build -w @zodiac/app",
+    "build:offline": "npm run build:offline -w @zodiac/app",
+    "storybook": "npm run storybook -w @zodiac/app",
+    "chain": "npm run node -w @zodiac/contracts",
+    "deploy:local": "npm run deploy:local -w @zodiac/contracts",
+    "relayer:local": "npm run relayer:local -w @zodiac/contracts"
   }
 }

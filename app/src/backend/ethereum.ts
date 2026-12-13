@@ -4,6 +4,7 @@ import {
   custom,
   defineChain,
   http,
+  isHash,
   parseEventLogs,
   type Address,
   type EIP1193Provider,
@@ -13,6 +14,7 @@ import {
 } from "viem";
 import { QUICKNET, REFUND_AFTER_ROUNDS, resolveSpin, roundAt, timeOfRound, type CasinoEvent } from "@zodiac/game-core";
 import { drandBeaconAbi, zodiacSlotsAbi } from "@/chain/abis";
+import { readSession, writeSession } from "@/lib/session";
 import { ledgerEntryFromEvent } from "./ledger";
 import {
   BackendError,
@@ -20,6 +22,7 @@ import {
   type BackendState,
   type LedgerEntry,
   type PlacedBet,
+  type ResumeSpin,
   type SettledSpin,
   type SettlementStatus,
   type SlotBackend,
@@ -35,6 +38,7 @@ export interface EthereumConfig {
   chainId: number;
   rpcUrl: string;
   slots: Address;
+  fromBlock?: bigint;
   beacon: Address;
 }
 
@@ -45,12 +49,18 @@ export function ethereumConfigFromEnv(): EthereumConfig | null {
     chainId: Number(env.VITE_CHAIN_ID ?? 31337),
     rpcUrl: env.VITE_RPC_URL ?? "http://127.0.0.1:8545",
     slots: env.VITE_SLOTS_ADDRESS as Address,
+    fromBlock: BigInt(env.VITE_SLOTS_FROM_BLOCK ?? "0"),
     beacon: env.VITE_BEACON_ADDRESS as Address,
   };
 }
 
 const ZERO32 = `0x${"0".repeat(64)}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function savedHash(key: string): Hex | null {
+  const hash = readSession(key);
+  return hash && isHash(hash) ? hash : null;
+}
 
 /** Plays on a real chain through MetaMask (or another EIP-1193 wallet). */
 export class EthereumBackend implements SlotBackend {
@@ -118,7 +128,7 @@ export class EthereumBackend implements SlotBackend {
     this.unwatch = this.client.watchContractEvent({
       address: this.cfg.slots,
       abi: zodiacSlotsAbi,
-      fromBlock: 0n,
+      fromBlock: this.cfg.fromBlock ?? 0n,
       strict: true,
       onLogs: (logs) => {
         for (const log of logs) {
@@ -210,56 +220,116 @@ export class EthereumBackend implements SlotBackend {
     return before;
   }
 
+  private txKey(action: string) {
+    return `${this.cfg.chainId}.${this.cfg.slots}.${this.account}.${action}`.toLowerCase();
+  }
+
+  /** Reconstruct open bets for this wallet, even in a tab with no saved transactions. */
+  async recoverSpins(): Promise<ResumeSpin[]> {
+    const player = this.requireAccount();
+    const saved = savedHash(this.txKey("placement"));
+    // Read all three event types at the same height so a concurrent settlement
+    // cannot leave a partial snapshot. waitForSettlement checks again on resume.
+    const filter = {
+      address: this.cfg.slots, abi: zodiacSlotsAbi, args: { player }, strict: true,
+      fromBlock: this.cfg.fromBlock ?? 0n, toBlock: await this.client.getBlockNumber({ cacheTime: 0 }),
+    } as const;
+    const [requests, settlements, refunds] = await Promise.all([
+      this.client.getContractEvents({ ...filter, eventName: "SpinRequested" }),
+      this.client.getContractEvents({ ...filter, eventName: "SpinSettled" }),
+      this.client.getContractEvents({ ...filter, eventName: "SpinRefunded" }),
+    ]);
+    const closed = new Set([...settlements, ...refunds].map((e) => e.args.betId));
+    const resume: ResumeSpin[] = [];
+    let awaitingReceipt = true;
+    for (const { args, transactionHash, blockNumber } of requests) {
+      // Include this tab's interrupted spin even if the relayer finished it while away.
+      if (transactionHash.toLowerCase() === saved?.toLowerCase()) awaitingReceipt = false;
+      else if (closed.has(args.betId)) continue;
+      resume.push(async () => ({
+        betId: args.betId, round: Number(args.round), amount: args.amount, txHash: transactionHash, blockNumber,
+      }));
+    }
+    // The wallet may have submitted a transaction that has not been mined yet.
+    if (saved && awaitingReceipt) resume.push(() => this.checkPlacement(saved, player));
+    return resume;
+  }
+
   async spin(amount: bigint): Promise<PlacedBet> {
     const player = this.requireAccount();
+    const key = this.txKey("placement");
     const balance = await this.read<bigint>("balanceOf", [player]);
     const hash = balance >= amount ? await this.send("spin", [amount]) : await this.send("depositAndSpin", [], amount);
-    const retry = async (): Promise<PlacedBet> => {
-      let receipt;
-      try {
-        receipt = await this.client.waitForTransactionReceipt({ hash });
-      } catch {
-        throw new PlacementPendingError(hash, retry);
+    writeSession(key, hash);
+    return this.checkPlacement(hash, player, amount);
+  }
+
+  private async checkPlacement(hash: Hex, player: Address, amount?: bigint): Promise<PlacedBet> {
+    const key = this.txKey("placement");
+    const retry = () => this.checkPlacement(hash, player, amount);
+    let receipt;
+    try {
+      receipt = await this.client.waitForTransactionReceipt(amount === undefined ? { hash, timeout: 15_000 } : { hash });
+    } catch {
+      throw new PlacementPendingError(hash, retry);
+    }
+    if (receipt.status !== "success") {
+      if (savedHash(key) === hash) writeSession(key, null);
+      throw new BackendError(`Transaction ${hash} failed.`);
+    }
+    let events;
+    try {
+      events = parseEventLogs({ abi: zodiacSlotsAbi, logs: receipt.logs, eventName: "SpinRequested", strict: true });
+    } catch {
+      throw new PlacementPendingError(hash, retry);
+    }
+    const ev = events.find((e) => e.address.toLowerCase() === this.cfg.slots.toLowerCase()
+      && e.args.player.toLowerCase() === player.toLowerCase() && (amount === undefined || e.args.amount === amount));
+    if (!ev) {
+      if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+        if (savedHash(key) === hash) writeSession(key, null);
+        throw new BackendError(`Transaction ${hash} was replaced without placing a bet.`);
       }
-      if (receipt.status !== "success") throw new BackendError(`Transaction ${hash} failed.`);
-      let events;
-      try {
-        events = parseEventLogs({ abi: zodiacSlotsAbi, logs: receipt.logs, eventName: "SpinRequested", strict: true });
-      } catch {
-        throw new PlacementPendingError(hash, retry);
-      }
-      const ev = events.find((e) => e.address.toLowerCase() === this.cfg.slots.toLowerCase()
-        && e.args.player.toLowerCase() === player.toLowerCase() && e.args.amount === amount);
-      // The transaction succeeded, so do not allow another stake if the receipt is malformed.
-      if (!ev) {
-        if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
-          throw new BackendError(`Transaction ${hash} was replaced without placing a bet.`);
-        }
-        throw new PlacementPendingError(hash, retry);
-      }
-      return { betId: ev.args.betId, round: Number(ev.args.round), amount, txHash: receipt.transactionHash, blockNumber: receipt.blockNumber };
+      // A malformed receipt is not evidence that the submitted stake failed.
+      throw new PlacementPendingError(hash, retry);
+    }
+    if (receipt.transactionHash !== hash && savedHash(key) === hash) writeSession(key, receipt.transactionHash);
+    return {
+      betId: ev.args.betId, round: Number(ev.args.round), amount: ev.args.amount,
+      txHash: receipt.transactionHash, blockNumber: receipt.blockNumber,
     };
-    return retry();
   }
 
   /** If an RPC call failed after submission, recheck its receipt before asking the wallet again. */
   private async finishBet(action: "settle" | "refund", betId: bigint) {
-    let hash = this.pendingTx.get(betId);
+    const key = this.txKey(`close.${betId}`);
+    let hash = this.pendingTx.get(betId) ?? savedHash(key);
     if (!hash) {
       hash = await this.send(action, [betId]);
       this.pendingTx.set(betId, hash);
+      writeSession(key, hash);
     }
     try {
       const receipt = await this.receipt(hash);
-      if (receipt.transactionHash !== hash && !parseEventLogs({
+      if (!parseEventLogs({
         abi: zodiacSlotsAbi, logs: receipt.logs, eventName: ["SpinSettled", "SpinRefunded"],
       }).some((ev) => ev.args.betId === betId && ev.address.toLowerCase() === this.cfg.slots.toLowerCase())) {
-        throw new BackendError("The wallet replaced the transaction without closing the bet.");
+        throw new BackendError("The transaction did not close this bet.");
       }
     } catch (err) {
-      if (err instanceof BackendError) this.pendingTx.delete(betId);
+      if (err instanceof BackendError) {
+        this.pendingTx.delete(betId);
+        writeSession(key, null);
+      }
       throw err;
     }
+  }
+
+  private clearBet(bet: PlacedBet) {
+    this.pendingTx.delete(bet.betId);
+    writeSession(this.txKey(`close.${bet.betId}`), null);
+    const key = this.txKey("placement");
+    if (bet.txHash && savedHash(key)?.toLowerCase() === bet.txHash.toLowerCase()) writeSession(key, null);
   }
 
   async refund(betId: bigint) {
@@ -281,7 +351,7 @@ export class EthereumBackend implements SlotBackend {
             args.stops.length !== 3 || outcome.stops.some((s, i) => s !== Number(args.stops[i]))) {
           throw new BackendError("The contract result is not equal to the result of game-core.");
         }
-        this.pendingTx.delete(bet.betId);
+        this.clearBet(bet);
         return { ...bet, randomness: args.randomness, outcome };
       }
       const refunds = await this.client.getContractEvents({
@@ -289,7 +359,7 @@ export class EthereumBackend implements SlotBackend {
         args: { betId: bet.betId }, fromBlock: bet.blockNumber ?? 0n, strict: true,
       });
       if (refunds.length) {
-        this.pendingTx.delete(bet.betId);
+        this.clearBet(bet);
         throw new BackendError("The bet was refunded.", "BetRefunded");
       }
     };
@@ -360,6 +430,7 @@ export class EthereumBackend implements SlotBackend {
 
   dispose() {
     this.connectionVersion++;
+    this.pendingTx.clear();
     this.account = undefined;
     this.wallet = undefined;
     this.unwatch?.();

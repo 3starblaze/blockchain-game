@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QUICKNET, REFUND_AFTER_ROUNDS, resolveSpin, timeOfRound } from "@zodiac/game-core";
 import { encodeAbiParameters, encodeEventTopics } from "viem";
 import { zodiacSlotsAbi } from "@/chain/abis";
-import { EthereumBackend } from "./ethereum";
+import { EthereumBackend, type EthereumConfig } from "./ethereum";
 import { PlacementPendingError } from "./types";
 
 const randomness = `0x${"12".repeat(32)}` as const;
@@ -21,7 +21,10 @@ function setup(getContractEvents: ReturnType<typeof vi.fn>) {
   return { backend, readContract };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.sessionStorage.clear();
+});
 
 describe("Ethereum settlement", () => {
   it("finds a relayer settlement after the fallback wallet fails", async () => {
@@ -164,5 +167,102 @@ describe("Ethereum placement and ledger", () => {
     Object.defineProperty(window, "ethereum", { configurable: true, value: { request } });
     await expect(backend.connect()).rejects.toThrow("account or network changed");
     delete window.ethereum;
+  });
+});
+
+describe("Ethereum reconnect", () => {
+  const player = "0x0000000000000000000000000000000000000003";
+  const other = "0x0000000000000000000000000000000000000004";
+  const config: EthereumConfig = {
+    chainId: 31337, rpcUrl: "http://localhost:8545", fromBlock: 5n,
+    slots: "0x0000000000000000000000000000000000000001",
+    beacon: "0x0000000000000000000000000000000000000002",
+  };
+  const hash = `0x${"bc".repeat(32)}` as const;
+  const request = { args: { ...bet, player, round: 1n }, transactionHash: hash, blockNumber: 23n };
+
+  function reconnect(account = player, cfg = config) {
+    const backend = new EthereumBackend(cfg);
+    const send = vi.fn().mockResolvedValue(hash);
+    const client = {
+      getBlockNumber: vi.fn().mockResolvedValue(42n),
+      getContractEvents: vi.fn().mockResolvedValue([]),
+      waitForTransactionReceipt: vi.fn().mockRejectedValue(new Error("RPC offline")),
+      readContract: vi.fn().mockResolvedValue(0n),
+    };
+    Object.assign(backend, { account, wallet: {}, client, send });
+    return { backend, client, send };
+  }
+
+  it("finds open bets from one snapshot even when the browser blocks storage", async () => {
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+    const { backend, client, send } = reconnect();
+    const older = (id: bigint) => ({ ...request, args: { ...request.args, betId: id } });
+    client.getContractEvents.mockImplementation(async ({ address, args, eventName, fromBlock, toBlock }) => {
+      expect([address, args.player, fromBlock, toBlock]).toEqual([config.slots, player, 5n, 42n]);
+      if (eventName === "SpinRequested") return [older(5n), older(6n), request];
+      return [{ args: { betId: eventName === "SpinSettled" ? 5n : 6n } }];
+    });
+    const resume = await backend.recoverSpins();
+    expect(resume).toHaveLength(1);
+    await expect(resume[0]()).resolves.toEqual({ ...bet, txHash: hash, blockNumber: 23n });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("checks an unmined transaction only for the same account, contract and chain", async () => {
+    const first = reconnect();
+    await expect(first.backend.spin(bet.amount)).rejects.toBeInstanceOf(PlacementPendingError);
+    first.backend.dispose();
+    for (const { backend } of [
+      reconnect(other), reconnect(player, { ...config, slots: other }), reconnect(player, { ...config, chainId: 1 }),
+    ]) expect(await backend.recoverSpins()).toHaveLength(0);
+
+    const { backend, client, send } = reconnect();
+    const [resume] = await backend.recoverSpins();
+    const topics = encodeEventTopics({ abi: zodiacSlotsAbi, eventName: "SpinRequested", args: { betId: bet.betId, player } });
+    const data = encodeAbiParameters([{ type: "uint256" }, { type: "uint64" }, { type: "uint256" }], [bet.amount, 1n, 5000n]);
+    client.waitForTransactionReceipt.mockResolvedValue({
+      status: "success", transactionHash: hash, blockNumber: 43n, logs: [{ address: config.slots, topics, data }],
+    });
+    await expect(resume()).resolves.toEqual({ ...bet, txHash: hash, blockNumber: 43n });
+    expect(client.waitForTransactionReceipt).toHaveBeenCalledWith(expect.objectContaining({ hash }));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("recovers a settlement made while away exactly once and then forgets the hash", async () => {
+    const first = reconnect();
+    await expect(first.backend.spin(bet.amount)).rejects.toBeInstanceOf(PlacementPendingError);
+    first.backend.dispose();
+    const { backend, client, send } = reconnect();
+    client.getContractEvents.mockImplementation(async ({ eventName }) => {
+      if (eventName === "SpinRequested") return [request];
+      if (eventName === "SpinSettled") return [{ args: { ...settled.args, betId: bet.betId } }];
+      return [];
+    });
+    const resume = await backend.recoverSpins();
+    expect(resume).toHaveLength(1);
+    await expect(backend.waitForSettlement(await resume[0]())).resolves.toMatchObject({ outcome });
+    expect(await backend.recoverSpins()).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("stops tracking a transaction that reverted during the reload", async () => {
+    const first = reconnect();
+    await expect(first.backend.spin(bet.amount)).rejects.toBeInstanceOf(PlacementPendingError);
+    const { backend, client } = reconnect();
+    client.waitForTransactionReceipt.mockResolvedValue({ status: "reverted" });
+    const [resume] = await backend.recoverSpins();
+    await expect(resume()).rejects.toThrow("failed");
+    expect(await backend.recoverSpins()).toHaveLength(0);
+  });
+
+  it("reuses the pending refund transaction after reload instead of requesting a second signature", async () => {
+    const first = reconnect();
+    await expect(first.backend.refund(bet.betId)).rejects.toThrow("RPC offline");
+    first.backend.dispose();
+    const { backend, client, send } = reconnect();
+    await expect(backend.refund(bet.betId)).rejects.toThrow("RPC offline");
+    expect(client.waitForTransactionReceipt).toHaveBeenCalledWith({ hash });
+    expect(send).not.toHaveBeenCalled();
   });
 });

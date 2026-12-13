@@ -71,7 +71,11 @@ You need four terminals and MetaMask.
 
 In MetaMask, add the network `http://127.0.0.1:8545` with chain id 31337. Import a Hardhat test account. Do not use account 0 or account 1, because they are the casino owner and the relayer. Account 0 sees the owner actions in the Casino tab.
 
-If a receipt or settlement check fails, keep the page open and retry the original transaction or bet. If the draw is still missing 100 rounds after its target, use **Refund stake**. The contract checks eligibility again when the transaction executes.
+If you reload during an Ethereum spin, reconnect the same wallet. The app finds its open bets on the contract and resumes them one at a time. In the same tab it also checks the previous transaction hash if the bet was still awaiting a receipt. Use **Check receipt** or **Retry settlement** after a connection error. Neither sends a new stake.
+
+If the draw is still missing 100 rounds after its target, use **Refund stake**. The contract checks eligibility again when the transaction executes.
+
+Each contract has its own [two-step ownership transfer](docs/architecture.md#contracts). After updating from the single-step version, redeploy the local contracts to use this feature.
 
 **Verify** in the spin history replays the saved inputs. It checks the payout calculation, not the origin of the draw.
 

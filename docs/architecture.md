@@ -70,6 +70,10 @@ The app has these layers:
 
 If a submitted transaction or settlement cannot be confirmed, the machine pauses in `pending` and stops auto spin. A retry checks the existing transaction or bet. It does not place another stake. A refund or a cancelled placement adds no spin to history.
 
+On wallet connection the Ethereum backend reads `SpinRequested`, `SpinSettled` and `SpinRefunded` for the player up to the same block. It resumes the open bets in order. The deployment script writes `VITE_SLOTS_FROM_BLOCK` to limit the search to this deployment. Older configurations start at block zero.
+
+The tab remembers the selected mode and saves pending transaction hashes in `sessionStorage`, keyed by network, contract and player. This covers the gap before the placement is mined and lets the app show a result that arrived during a reload. The contract events supply the stake, round and result. If storage is unavailable, the app can still find mined open bets. The offline demo starts a fresh simulation on reload.
+
 The stage tells the hook when each reel lands and when the reveal ends. The hook plays win sounds only if the payout exceeds the stake. The history shows the gross payout and the net result before gas fees.
 
 ### Game feel

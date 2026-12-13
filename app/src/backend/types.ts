@@ -51,6 +51,9 @@ export interface PlacedBet {
   blockNumber?: bigint;
 }
 
+/** Recheck an existing placement without asking the wallet for another stake. */
+export type ResumeSpin = () => Promise<PlacedBet>;
+
 export interface SettledSpin extends PlacedBet {
   randomness: Hex;
   outcome: SpinOutcome;
@@ -74,6 +77,7 @@ export interface SlotBackend {
   deposit(amount: bigint): Promise<void>;
   cashout(): Promise<bigint>;
   spin(amount: bigint): Promise<PlacedBet>;
+  recoverSpins?(): Promise<ResumeSpin[]>;
   waitForSettlement(bet: PlacedBet, onStatus?: (s: SettlementStatus) => void, signal?: AbortSignal): Promise<SettledSpin>;
   /** Available on chain when a draw has not been posted by the timeout. */
   refund?(betId: bigint): Promise<void>;
@@ -98,7 +102,7 @@ export class BackendError extends Error {
 
 /** A stake was submitted, but its receipt is not yet available. Retry only reads that receipt. */
 export class PlacementPendingError extends BackendError {
-  constructor(public readonly txHash: Hex, public readonly retry: () => Promise<PlacedBet>) {
+  constructor(public readonly txHash: Hex, public readonly retry: ResumeSpin) {
     super(`Placement transaction ${txHash} is awaiting confirmation. Retry to check it.`, "PlacementPending");
     this.name = "PlacementPendingError";
   }

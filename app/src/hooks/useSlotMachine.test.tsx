@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { PlacementPendingError, SimulatedBackend } from "@/backend";
+import { PlacementPendingError, SimulatedBackend, type PlacedBet, type ResumeSpin, type SlotBackend } from "@/backend";
 import { sfx } from "@/audio/sfx";
 import { WIN_RECORD } from "@/components/game/fixtures";
 import { useSlotMachine } from "./useSlotMachine";
@@ -10,6 +10,15 @@ const ETH = 10n ** 18n;
 function setup() {
   const backend = new SimulatedBackend({ periodSeconds: 0.05, relayDelayMs: 0, secret: "0x42" });
   return renderHook(() => useSlotMachine(backend));
+}
+
+function recoveryBackend() {
+  const simulated = new SimulatedBackend({ periodSeconds: 0.05, relayDelayMs: 0, secret: "0x42" });
+  // Keep the simulated casino's deterministic settlement while exercising wallet connection.
+  Object.defineProperty(simulated, "kind", { value: "ethereum" });
+  const recoverSpins = vi.fn<() => Promise<ResumeSpin[]>>();
+  const backend: SlotBackend = Object.assign(simulated, { recoverSpins });
+  return { backend, simulated, recoverSpins };
 }
 
 describe("useSlotMachine", () => {
@@ -121,6 +130,68 @@ describe("useSlotMachine", () => {
     expect(result.current.busy).toBe(true);
     await act(async () => { finish("player"); });
     expect(result.current.busy).toBe(false);
+  });
+
+  it("resumes recovered placements in order without submitting another stake", async () => {
+    const { backend, simulated, recoverSpins } = recoveryBackend();
+    const first = await simulated.spin(2n * 10n ** 16n);
+    const second = await simulated.spin(3n * 10n ** 16n);
+    const spin = vi.spyOn(backend, "spin");
+    let discover!: (callbacks: ResumeSpin[]) => void;
+    recoverSpins.mockImplementation(() => new Promise((resolve) => { discover = resolve; }));
+    let confirm!: (placed: PlacedBet) => void;
+    const recheckFirst = vi.fn(() => new Promise<PlacedBet>((resolve) => { confirm = resolve; }));
+    const recheckSecond = vi.fn().mockResolvedValue(second);
+    const wait = vi.spyOn(backend, "waitForSettlement");
+    const { result } = renderHook(() => useSlotMachine(backend));
+
+    act(() => { void result.current.connect(); void result.current.spin(); });
+    await waitFor(() => expect(recoverSpins).toHaveBeenCalledTimes(1));
+    act(() => void result.current.spin());
+    expect(spin).not.toHaveBeenCalled();
+    await act(async () => { discover([recheckFirst, recheckSecond]); });
+    await waitFor(() => expect(recheckFirst).toHaveBeenCalledTimes(1));
+    act(() => void result.current.spin());
+    expect(recheckSecond).not.toHaveBeenCalled();
+    expect(spin).not.toHaveBeenCalled();
+
+    await act(async () => { confirm(first); });
+    await waitFor(() => expect(result.current.phase).toBe("revealing"));
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(wait.mock.calls[0][0]).toEqual(first);
+    expect(result.current.placed?.amount).toBe(first.amount);
+    expect(recheckSecond).not.toHaveBeenCalled();
+    act(() => {
+      result.current.onLanded(result.current.stageResult!.wins, result.current.stageResult!.tier);
+      result.current.onRevealDone();
+    });
+    await waitFor(() => expect(recheckSecond).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.phase).toBe("revealing"));
+    expect(wait).toHaveBeenCalledTimes(2);
+    expect(wait.mock.calls[1][0]).toEqual(second);
+    expect(result.current.placed?.amount).toBe(second.amount);
+    act(() => result.current.onRevealDone());
+    expect(result.current.history.map((record) => record.amount)).toEqual([second.amount, first.amount]);
+    expect(result.current.autoSpins).toBe(0);
+    expect(spin).not.toHaveBeenCalled();
+  });
+
+  it("stays disconnected after recovery discovery fails and allows reconnecting", async () => {
+    const { backend, recoverSpins } = recoveryBackend();
+    recoverSpins.mockRejectedValueOnce(new Error("Recovery unavailable")).mockResolvedValueOnce([]);
+    const connect = vi.spyOn(backend, "connect");
+    const spin = vi.spyOn(backend, "spin");
+    const { result } = renderHook(() => useSlotMachine(backend));
+
+    await act(async () => { await result.current.connect(); });
+    expect(result.current.connected).toBe(false);
+    expect(result.current.busy).toBe(false);
+    act(() => void result.current.spin());
+    expect(spin).not.toHaveBeenCalled();
+    await act(async () => { await result.current.connect(); });
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(recoverSpins).toHaveBeenCalledTimes(2);
+    expect(result.current.connected).toBe(true);
   });
 
   it.each([["below stake", 5n, "none", ""], ["break even", 10n, "none", ""], ["profit", 15n, "small", "+0.005 ETH"]])(

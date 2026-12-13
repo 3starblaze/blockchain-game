@@ -72,6 +72,7 @@ export function RoundStatus({ phase, placed, settlement, latestRound, simulated 
       <p className="mt-2 min-h-4 text-xs text-muted-foreground">
         {phase === "idle" && "Press Spin to select a draw two rounds ahead."}
         {phase === "placing" && (simulated ? "Reserving the stake." : "Sending the bet to the casino contract.")}
+        {phase === "recovering" && "Checking the previous transaction. No new stake is sent."}
         {phase === "pending" && (placed ? "Settlement could not be confirmed." : "Waiting for a transaction receipt.")}
         {phase === "waiting" && waiting && `Waiting for round ${waiting.round}: about ${waiting.secondsLeft.toFixed(1)} s.`}
         {phase === "waiting" && settlement?.phase === "publishing" && (simulated ? "Preparing the local draw." : "Waiting for the relayer to publish the round.")}

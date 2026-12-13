@@ -19,4 +19,4 @@ export interface SpinRecord {
   txHash?: Hex;
 }
 
-export type MachinePhase = "idle" | "placing" | "waiting" | "pending" | "revealing";
+export type MachinePhase = "idle" | "placing" | "recovering" | "waiting" | "pending" | "revealing";

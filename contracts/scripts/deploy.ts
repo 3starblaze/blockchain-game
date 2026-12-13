@@ -22,13 +22,16 @@ async function main() {
     BigInt(QUICKNET.period),
     relayer.account.address,
   ]);
+  // The app can start its event queries here, before the first possible bet.
+  const client = await hre.viem.getPublicClient();
+  const fromBlock = await client.getBlockNumber();
   const slots = await hre.viem.deployContract(
     "ZodiacSlots",
     [beacon.address, parseEther("0.001"), parseEther("0.1")],
     { value: bankroll },
   );
 
-  const chainId = await (await hre.viem.getPublicClient()).getChainId();
+  const chainId = await client.getChainId();
   const deployment = {
     chainId,
     owner: owner.account.address,
@@ -49,6 +52,7 @@ async function main() {
       `VITE_CHAIN_ID=${chainId}`,
       `VITE_RPC_URL=http://127.0.0.1:8545`,
       `VITE_SLOTS_ADDRESS=${slots.address}`,
+      `VITE_SLOTS_FROM_BLOCK=${fromBlock}`,
       `VITE_BEACON_ADDRESS=${beacon.address}`,
       "",
     ].join("\n"),

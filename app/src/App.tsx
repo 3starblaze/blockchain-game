@@ -22,12 +22,15 @@ import { SpinAmounts } from "@/components/game/SpinAmounts";
 import { EthereumBackend, SimulatedBackend, ethereumConfigFromEnv, type BackendKind, type SlotBackend } from "@/backend";
 import { availableForBet } from "@/game/funding";
 import { useSlotMachine } from "@/hooks/useSlotMachine";
+import { readSession, writeSession } from "@/lib/session";
 import { SlotStage } from "@/stage/SlotStage";
 
 const ethConfig = ethereumConfigFromEnv();
 
 export default function App() {
-  const [mode, setMode] = useState<BackendKind>("simulated");
+  const [mode, setMode] = useState<BackendKind>(() =>
+    ethConfig && readSession("mode") === "ethereum" ? "ethereum" : "simulated",
+  );
   const [fastRounds, setFastRounds] = useState(true);
   const backend = useMemo<SlotBackend>(
     () =>
@@ -43,7 +46,10 @@ export default function App() {
         backend={backend}
         mode={mode}
         fastRounds={fastRounds}
-        onModeChange={setMode}
+        onModeChange={(next) => {
+          writeSession("mode", next);
+          setMode(next);
+        }}
         onFastRoundsChange={setFastRounds}
       />
       <Toaster position="top-center" richColors />
@@ -122,7 +128,7 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
             />
           </Card>
           <BetControls
-            bet={m.bet}
+            bet={m.placed?.amount ?? m.bet}
             minBet={s?.minBet ?? 10n ** 15n}
             maxBet={s?.maxBet ?? 10n ** 17n}
             balance={s ? availableForBet(s, mode) : undefined}

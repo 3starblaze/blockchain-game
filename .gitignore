@@ -4,9 +4,11 @@ storybook-static/
 coverage/
 *.log
 .env
+.env.local
 .DS_Store
 
 # Hardhat
 contracts/artifacts/
 contracts/cache/
+contracts/deployments/localhost.json
 contracts/typechain-types/

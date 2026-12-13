@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "viem";
-import { LocalBeacon, QUICKNET, roundAt, timeOfRound } from "../src";
+import { fetchDrandRound, LocalBeacon, QUICKNET, roundAt, timeOfRound } from "../src";
 
 describe("drand round math", () => {
   it("starts at round 1 at genesis", () => {
@@ -12,6 +12,48 @@ describe("drand round math", () => {
 
   it("is the inverse of timeOfRound", () => {
     for (const r of [1, 2, 1000, 12345678]) expect(roundAt(QUICKNET, timeOfRound(QUICKNET, r))).toBe(r);
+  });
+});
+
+describe("fetchDrandRound", () => {
+  // api.drand.sh quicknet, round 20986100.
+  const vector = {
+    round: 20986100,
+    signature: "953d084520ddd6ce2c900759686055d9745e0209fcee397bbedd15b972836e4934893f5e47eaa384e006f0306032a732",
+    randomness: "e86f0514486e7840970c95ab18d27f4f4ae6394e5a47a76d0da5d082c99ed1a4",
+  };
+  function respond(body: unknown) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => body }));
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("verifies the genuine quicknet vector", async () => {
+    respond(vector);
+    await expect(fetchDrandRound(vector.round, "https://example.test")).resolves.toEqual({
+      round: vector.round, signature: `0x${vector.signature}`, randomness: `0x${vector.randomness}`,
+    });
+    expect(fetch).toHaveBeenCalledWith(`https://example.test/public/${vector.round}`, expect.anything());
+  });
+
+  it("rejects a returned round different from the requested round", async () => {
+    respond(vector);
+    await expect(fetchDrandRound(vector.round + 1)).rejects.toThrow();
+  });
+
+  it("rejects a signature for a different round", async () => {
+    respond({ ...vector, round: vector.round + 1 });
+    await expect(fetchDrandRound(vector.round + 1)).rejects.toThrow();
+  });
+
+  it("rejects a bogus signature even when its randomness hashes correctly", async () => {
+    const signature = "01".repeat(48);
+    respond({ ...vector, signature, randomness: sha256(`0x${signature}`).slice(2) });
+    await expect(fetchDrandRound(vector.round)).rejects.toThrow();
+  });
+
+  it("rejects mismatched randomness", async () => {
+    respond({ ...vector, randomness: "00".repeat(32) });
+    await expect(fetchDrandRound(vector.round)).rejects.toThrow();
   });
 });
 

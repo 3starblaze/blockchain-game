@@ -26,6 +26,19 @@ export const QUICKNET: DrandChainInfo = {
 
 export const QUICKNET_HTTP = "https://api.drand.sh/52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971";
 
+// Pin the key and scheme from drand-client v1.4.2 (lib/defaults.ts). A relay
+// serving the draw must not also be able to choose its verification key.
+const QUICKNET_INFO = {
+  public_key: "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d106451" +
+    "0d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
+  hash: QUICKNET.chainHash.slice(2),
+  period: QUICKNET.period,
+  genesis_time: QUICKNET.genesisTime,
+  groupHash: "f477d5c89f21a17c863a7f937c6a6d15859414d2be09cd448d4279af331c5d3e",
+  schemeID: "bls-unchained-g1-rfc9380",
+  metadata: { beaconID: "quicknet" },
+};
+
 /** The number of rounds between a bet and the round that decides it. */
 export const ROUND_DELAY = 2;
 
@@ -84,13 +97,24 @@ export class LocalBeacon {
 
 /** Fetch a published round from the public drand HTTP API. */
 export async function fetchDrandRound(round: number, baseUrl = QUICKNET_HTTP): Promise<BeaconRound> {
-  const res = await fetch(`${baseUrl}/public/${round}`);
+  if (!Number.isSafeInteger(round) || round < 1) throw new Error("Invalid drand round");
+  const res = await fetch(`${baseUrl}/public/${round}`, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error(`drand returned HTTP ${res.status} for round ${round}`);
   const body = (await res.json()) as { round: number; signature: string; randomness: string };
+  if (body.round !== round) throw new Error(`drand round ${round}: returned round does not match`);
+  if (typeof body.signature !== "string" || !/^[0-9a-f]{96}$/i.test(body.signature) ||
+      typeof body.randomness !== "string" || !/^[0-9a-f]{64}$/i.test(body.randomness)) {
+    throw new Error(`drand round ${round}: invalid beacon encoding`);
+  }
+  // Import only for HTTP verification; the offline simulator does not load the drand client.
+  const { fetchBeacon } = await import("drand-client");
+  await fetchBeacon({
+    options: { disableBeaconVerification: false, noCache: false },
+    chain: () => ({ baseUrl, info: async () => QUICKNET_INFO }),
+    get: async () => body,
+    latest: async () => body,
+  }, round);
   const signature = `0x${body.signature}` as Hex;
   const randomness = randomnessFromSignature(signature);
-  if (randomness !== `0x${body.randomness}`) {
-    throw new Error(`drand round ${round}: randomness is not sha256(signature)`);
-  }
   return { round: body.round, signature, randomness };
 }

@@ -14,10 +14,12 @@ import path from "node:path";
 import hre from "hardhat";
 import { parseEventLogs, type Hex } from "viem";
 import { LocalBeacon, fetchDrandRound, roundAt, QUICKNET, type BeaconRound } from "@zodiac/game-core";
+import { applySpinEvents, drandSource, processPending } from "./relayer-processing";
 
 const POLL_MS = 1000;
 
 async function main() {
+  const source = drandSource(process.env.DRAND_SOURCE);
   const deployment = JSON.parse(
     fs.readFileSync(path.join(__dirname, "..", "deployments", `${hre.network.name}.json`), "utf8"),
   ) as { beacon: Hex; slots: Hex };
@@ -26,7 +28,6 @@ async function main() {
   const beacon = await hre.viem.getContractAt("DrandBeacon", deployment.beacon, { client: { wallet: relayer } });
   const slots = await hre.viem.getContractAt("ZodiacSlots", deployment.slots, { client: { wallet: relayer } });
 
-  const source = process.env.DRAND_SOURCE ?? "local";
   const local = new LocalBeacon((process.env.LOCAL_BEACON_SECRET ?? "0x5ec7e7") as Hex);
   const getRound = (round: number): Promise<BeaconRound> =>
     source === "http" ? fetchDrandRound(round) : Promise.resolve(local.round(round));
@@ -41,31 +42,22 @@ async function main() {
       const head = await publicClient.getBlockNumber();
       if (head >= fromBlock) {
         const logs = await publicClient.getLogs({ address: slots.address, fromBlock, toBlock: head });
-        for (const ev of parseEventLogs({ abi: slots.abi, logs, eventName: "SpinRequested" })) {
-          pending.set(ev.args.betId, ev.args.round);
-          console.log(`bet ${ev.args.betId}: waiting for round ${ev.args.round}`);
-        }
+        const events = parseEventLogs({ abi: slots.abi, logs });
+        applySpinEvents(pending, events.filter((ev) =>
+          ev.eventName === "SpinRequested" || ev.eventName === "SpinSettled" || ev.eventName === "SpinRefunded",
+        ));
         fromBlock = head + 1n;
       }
 
       const latest = roundAt(QUICKNET, Math.floor(Date.now() / 1000));
-      for (const [betId, round] of pending) {
-        if (Number(round) > latest) continue;
-        const stored = await beacon.read.randomnessOf([round]);
-        if (stored === `0x${"0".repeat(64)}`) {
-          const r = await getRound(Number(round));
-          const hash = await beacon.write.publish([round, r.signature]);
-          await publicClient.waitForTransactionReceipt({ hash });
-          console.log(`round ${round}: published`);
-        }
-        const [, , , status] = await slots.read.bets([betId]);
-        if (status === 1) {
-          const hash = await slots.write.settle([betId]);
-          await publicClient.waitForTransactionReceipt({ hash });
-          console.log(`bet ${betId}: settled`);
-        }
-        pending.delete(betId);
-      }
+      await processPending(pending, latest, {
+        status: async (betId) => (await slots.read.bets([betId]))[3],
+        randomness: (round) => beacon.read.randomnessOf([round]),
+        signature: async (round) => (await getRound(round)).signature,
+        publish: (round, signature) => beacon.write.publish([round, signature]),
+        settle: (betId) => slots.write.settle([betId]),
+        receipt: (hash) => publicClient.waitForTransactionReceipt({ hash }),
+      });
     } catch (err) {
       console.error("relayer error:", (err as Error).message);
     }

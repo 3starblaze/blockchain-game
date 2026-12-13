@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "drand-client": "1.4.2",
     "viem": "^2.58.10"
   },
   "devDependencies": {

@@ -9,6 +9,7 @@ import { shortAddress } from "@/lib/format";
 
 export interface ModeSwitcherProps {
   mode: BackendKind;
+  disabled?: boolean;
   ethereumAvailable: boolean;
   connected: boolean;
   address?: string;
@@ -21,6 +22,7 @@ export interface ModeSwitcherProps {
 /** Switch between the offline demo and a real chain with MetaMask. */
 export function ModeSwitcher({
   mode,
+  disabled,
   ethereumAvailable,
   connected,
   address,
@@ -34,10 +36,10 @@ export function ModeSwitcher({
       {ethereumAvailable ? (
         <Tabs value={mode} onValueChange={(v) => onModeChange(v as BackendKind)}>
           <TabsList>
-            <TabsTrigger value="simulated">
+            <TabsTrigger disabled={disabled} value="simulated">
               <Satellite /> Offline demo
             </TabsTrigger>
-            <TabsTrigger value="ethereum">
+            <TabsTrigger disabled={disabled} value="ethereum">
               <Plug /> Ethereum
             </TabsTrigger>
           </TabsList>
@@ -49,7 +51,7 @@ export function ModeSwitcher({
       )}
       {mode === "simulated" && onFastRoundsChange && (
         <Label className="text-xs text-muted-foreground">
-          <Switch checked={fastRounds} onCheckedChange={onFastRoundsChange} aria-label="Fast beacon rounds" />
+          <Switch disabled={disabled} checked={fastRounds} onCheckedChange={onFastRoundsChange} aria-label="Fast beacon rounds" />
           {fastRounds ? "1 s rounds" : "3 s rounds (drand speed)"}
         </Label>
       )}
@@ -59,7 +61,7 @@ export function ModeSwitcher({
             {address ? shortAddress(address) : "connected"}
           </Badge>
         ) : (
-          <Button size="sm" onClick={onConnect}>
+          <Button size="sm" disabled={disabled} onClick={onConnect}>
             Connect MetaMask
           </Button>
         ))}

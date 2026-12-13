@@ -23,7 +23,7 @@ export function LedgerFeed({ entries, limit = 60 }: { entries: LedgerEntry[]; li
         <CardTitle className="flex items-center gap-2">
           <Coins className="size-4 text-primary" /> Money flow
         </CardTitle>
-        <CardDescription>Each row is one event of the casino contract.</CardDescription>
+        <CardDescription>Recent events. Settlement amounts show gross payouts before subtracting the stake.</CardDescription>
       </CardHeader>
       <CardContent>
         {rows.length === 0 ? (
@@ -34,7 +34,7 @@ export function LedgerFeed({ entries, limit = 60 }: { entries: LedgerEntry[]; li
               <li key={e.id} className="rounded-lg border bg-background/30 p-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className={cn("font-medium", KIND_COLOR[e.kind])}>{e.kind.replace("-", " ")}</span>
-                  <span className="font-display text-sm">{formatEth(e.amount, 6)} ETH</span>
+                  <span className="break-all text-right font-display text-sm">{formatEth(e.amount)} ETH</span>
                 </div>
                 <div className="mt-1 flex items-center gap-1 text-muted-foreground">
                   {e.from} <ArrowRight className="size-3" /> {e.to}

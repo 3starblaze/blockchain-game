@@ -33,9 +33,9 @@ export function PaytableContent() {
     <div className="space-y-5">
       <section>
         <h3 className="mb-2 font-display">Three of a sign</h3>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2">
           {SIGNS.map((s) => (
-            <div key={s.key} className="flex items-center justify-between rounded-lg border bg-background/30 p-2">
+            <div key={s.key} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/30 p-2">
               <ZodiacGlyph sign={s.id} size="sm" showName />
               <span className="font-display text-primary">{formatMultiplier(SIGN_MULTIPLIERS[s.id])}</span>
             </div>
@@ -71,8 +71,10 @@ export function PaytableContent() {
         </div>
       </section>
       <p className="text-xs text-muted-foreground">
-        Multipliers are times the total bet. All lines pay. Return to player is {(stats.rtp * 100).toFixed(2)}%, from all{" "}
-        {stats.combinations} reel combinations. {(stats.hitRate * 100).toFixed(1)}% of spins win.
+        Add the payouts from all matching lines, then subtract the stake once to get the net result.
+        Across {stats.combinations.toLocaleString("en")} equally likely combinations, {(stats.hitRate * 100).toFixed(2)}%
+        pay something and {(stats.netWinRate * 100).toFixed(2)}% pay more than the stake.
+        The theoretical return is {(stats.rtp * 100).toFixed(2)}% before fees and rounding.
       </p>
     </div>
   );

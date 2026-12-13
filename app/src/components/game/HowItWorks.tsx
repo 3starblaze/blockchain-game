@@ -10,7 +10,7 @@ const STEPS = [
   {
     who: "Player",
     title: "Deposit",
-    text: "The player sends ETH from MetaMask to the contract. It shows as the casino balance.",
+    text: "A player can deposit first. On Ethereum, the wallet can also pay the full stake when the casino balance is too low.",
   },
   {
     who: "Contract",
@@ -18,9 +18,9 @@ const STEPS = [
     text: "The bet leaves the player balance. The contract locks bankroll for the top win (65.5x), so it can always pay.",
   },
   {
-    who: "drand",
-    title: "Future randomness",
-    text: "The bet uses a drand round 2 rounds in the future. Nobody, also not the casino, knows this value at bet time.",
+    who: "Beacon",
+    title: "Future draw",
+    text: "The contract picks a round two steps ahead. The demo simulates that draw locally.",
   },
   {
     who: "Relayer",
@@ -45,7 +45,7 @@ export function HowItWorks() {
     <Card>
       <CardHeader>
         <CardTitle>How the money moves</CardTitle>
-        <CardDescription>The offline demo runs the same rules as the Solidity contract.</CardDescription>
+        <CardDescription>The offline demo simulates these steps with test funds and a local draw.</CardDescription>
       </CardHeader>
       <CardContent>
         <ol className="grid gap-3 md:grid-cols-4 xl:grid-cols-7">

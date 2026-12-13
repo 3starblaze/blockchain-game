@@ -3,10 +3,11 @@ import { toast } from "sonner";
 import type { LineWin, Stops } from "@zodiac/game-core";
 import { sfx } from "@/audio/sfx";
 import { shouldAnticipate } from "@/game/anticipation";
+import { availableForBet } from "@/game/funding";
 import { winTier, type WinTier } from "@/game/winTier";
 import type { MachinePhase, SpinRecord } from "@/game/types";
 import { formatEth } from "@/lib/format";
-import { errorMessage, type BackendState, type LedgerEntry, type PlacedBet, type SettlementStatus, type SlotBackend } from "@/backend";
+import { BackendError, PlacementPendingError, errorMessage, type BackendState, type LedgerEntry, type PlacedBet, type SettlementStatus, type SlotBackend } from "@/backend";
 import type { StageResult } from "@/stage/SlotStage";
 
 const HISTORY_LIMIT = 30;
@@ -15,7 +16,8 @@ const HISTORY_LIMIT = 30;
  * The game loop. It connects the backend, the PixiJS stage and the sounds.
  *
  * Phases: idle -> placing (the bet transaction) -> waiting (for the drand round)
- * -> revealing (the reels stop and the win shows) -> idle.
+ * -> revealing (the reels stop and the result shows) -> idle.
+ * A failed receipt or settlement check pauses at pending until the player retries.
  */
 export function useSlotMachine(backend: SlotBackend) {
   const [phase, setPhase] = useState<MachinePhase>("idle");
@@ -33,23 +35,56 @@ export function useSlotMachine(backend: SlotBackend) {
   const [autoSpins, setAutoSpins] = useState(0);
   const [busy, setBusy] = useState(false);
   const pending = useRef<SpinRecord | null>(null);
+  const coinTimers = useRef<number[]>([]);
   const abort = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const connecting = useRef(false);
+  const placementRetry = useRef<(() => Promise<PlacedBet>) | null>(null);
+  const phaseRef = useRef<MachinePhase>("idle");
+  const stoppingPending = useRef(false);
+  const generation = useRef(0);
+  const changePhase = useCallback((next: MachinePhase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
 
   const refresh = useCallback(async () => {
+    const version = generation.current;
     try {
-      setState(await backend.getState());
+      const next = await backend.getState();
+      if (version === generation.current) setState(next);
     } catch {
       /* not connected yet */
     }
   }, [backend]);
 
   useEffect(() => {
+    generation.current++;
+    active.current = false;
+    connecting.current = false;
+    placementRetry.current = null;
+    phaseRef.current = "idle";
+    stoppingPending.current = false;
+    pending.current = null;
+    setPhase("idle");
+    setPlaced(null);
+    setSettlement(null);
+    setStageResult(null);
+    setSpinning(false);
+    setBusy(false);
+    setAutoSpins(0);
+    setState(null);
+    setConnected(backend.kind === "simulated");
     setLedger(backend.ledger());
     const stop = backend.subscribe((e) => setLedger((l) => [...l, e]));
     if (backend.kind === "simulated") void refresh();
     return () => {
       stop();
       abort.current?.abort();
+      coinTimers.current.forEach((id) => window.clearTimeout(id));
+      generation.current++;
+      backend.dispose?.();
+      sfx.stopSpinLoop();
     };
   }, [backend, refresh]);
 
@@ -68,17 +103,101 @@ export function useSlotMachine(backend: SlotBackend) {
   }, [state, bet]);
 
   const connect = useCallback(async () => {
+    if (connecting.current || active.current) return;
+    connecting.current = true;
+    setBusy(true);
+    const version = generation.current;
     try {
       await backend.connect();
+      if (version !== generation.current) return;
       setConnected(true);
       await refresh();
     } catch (err) {
-      toast.error(errorMessage(err));
+      if (version === generation.current) toast.error(errorMessage(err));
+    } finally {
+      if (version === generation.current) {
+        connecting.current = false;
+        setBusy(false);
+      }
     }
   }, [backend, refresh]);
 
+  const settle = useCallback(async (p: PlacedBet, controller: AbortController, version: number) => {
+    try {
+      const settled = await backend.waitForSettlement(p, (status) => {
+        if (!controller.signal.aborted && version === generation.current) setSettlement(status);
+      }, controller.signal);
+      if (controller.signal.aborted || version !== generation.current) return;
+      const o = settled.outcome;
+      const tier = o.payout > p.amount ? winTier(o.totalMultiplier) : "none";
+      pending.current = {
+        betId: settled.betId, round: settled.round, amount: settled.amount, payout: o.payout,
+        totalMultiplier: o.totalMultiplier, stops: o.stops, grid: o.grid, wins: o.wins,
+        randomness: settled.randomness, seed: o.seed, tier, time: Date.now(), txHash: p.txHash,
+      };
+      setAnticipate(shouldAnticipate(o.stops));
+      setStageResult({ stops: o.stops, wins: o.wins, tier, amountText: tier === "none" ? "" : `+${formatEth(o.payout - p.amount)} ETH` });
+      setLastStops(o.stops);
+      changePhase("revealing");
+    } catch (err) {
+      if (controller.signal.aborted || version !== generation.current || (err as Error)?.name === "AbortError") return;
+      sfx.stopSpinLoop();
+      setAutoSpins(0);
+      pending.current = null;
+      setSettlement(null);
+      // Stop at the previous positions without manufacturing an outcome.
+      stoppingPending.current = true;
+      setStageResult({ stops: lastStops, wins: [], tier: "none", amountText: "" });
+      if (err instanceof BackendError && err.code === "BetRefunded") {
+        toast.success("The stake was refunded to your casino balance.");
+        setPlaced(null);
+        changePhase("revealing");
+      } else {
+        sfx.error();
+        toast.error(errorMessage(err));
+        changePhase("pending");
+      }
+    } finally {
+      if (version === generation.current) active.current = false;
+    }
+  }, [backend, changePhase, lastStops]);
+
+  const completePlacement = useCallback(async (place: () => Promise<PlacedBet>, controller: AbortController, version: number) => {
+    try {
+      const p = await place();
+      if (controller.signal.aborted || version !== generation.current) return;
+      placementRetry.current = null;
+      setPlaced(p);
+      changePhase("waiting");
+      void refresh();
+      await settle(p, controller, version);
+    } catch (err) {
+      if (controller.signal.aborted || version !== generation.current || (err as Error)?.name === "AbortError") return;
+      sfx.stopSpinLoop();
+      sfx.error();
+      toast.error(errorMessage(err));
+      setAutoSpins(0);
+      pending.current = null;
+      setStageResult({ stops: lastStops, wins: [], tier: "none", amountText: "" });
+      if (err instanceof PlacementPendingError) {
+        placementRetry.current = err.retry;
+        stoppingPending.current = true;
+        changePhase("pending");
+      } else {
+        placementRetry.current = null;
+        changePhase("revealing");
+      }
+      active.current = false;
+    }
+  }, [changePhase, lastStops, refresh, settle]);
+
   const spin = useCallback(async () => {
-    if (phase !== "idle" || !connected) return;
+    if (phaseRef.current !== "idle" || !connected || active.current || connecting.current) return;
+    if (!state || bet < state.minBet || bet > state.maxBet || bet > availableForBet(state, backend.kind)) {
+      setAutoSpins(0);
+      return;
+    }
+    active.current = true;
     sfx.unlock();
     sfx.click();
     sfx.spinStart();
@@ -87,75 +206,65 @@ export function useSlotMachine(backend: SlotBackend) {
     setAnticipate(false);
     setSettlement(null);
     setSpinning(true);
-    setPhase("placing");
-    abort.current = new AbortController();
-    try {
-      const p = await backend.spin(bet);
-      setPlaced(p);
-      setPhase("waiting");
-      void refresh();
-      const settled = await backend.waitForSettlement(p, setSettlement, abort.current.signal);
-      const o = settled.outcome;
-      const tier = winTier(o.totalMultiplier);
-      pending.current = {
-        betId: settled.betId,
-        round: settled.round,
-        amount: settled.amount,
-        payout: o.payout,
-        totalMultiplier: o.totalMultiplier,
-        stops: o.stops,
-        grid: o.grid,
-        wins: o.wins,
-        randomness: settled.randomness,
-        seed: o.seed,
-        tier,
-        time: Date.now(),
-        txHash: p.txHash,
-      };
-      setAnticipate(shouldAnticipate(o.stops));
-      setStageResult({ stops: o.stops, wins: o.wins, tier, amountText: `+${formatEth(o.payout)} ETH` });
-      setLastStops(o.stops);
-      setPhase("revealing");
-    } catch (err) {
-      if ((err as Error).name === "AbortError") return;
-      sfx.stopSpinLoop();
-      sfx.error();
-      toast.error(errorMessage(err));
-      setAutoSpins(0);
-      pending.current = null;
-      // Land the reels where they were, with no win.
-      setStageResult({ stops: lastStops, wins: [], tier: "none", amountText: "" });
-      setPhase("revealing");
-    }
-  }, [phase, connected, backend, bet, refresh, lastStops]);
+    changePhase("placing");
+    const controller = new AbortController();
+    abort.current = controller;
+    const version = generation.current;
+    await completePlacement(() => backend.spin(bet), controller, version);
+  }, [connected, state, backend, bet, completePlacement, changePhase]);
+
+  const retrySettlement = useCallback(() => {
+    if (phaseRef.current !== "pending" || (!placed && !placementRetry.current) || active.current || stoppingPending.current) return;
+    active.current = true;
+    setStageResult(null);
+    setAnticipate(false);
+    setSpinning(true);
+    sfx.startSpinLoop();
+    changePhase(placed ? "waiting" : "placing");
+    const controller = new AbortController();
+    abort.current = controller;
+    if (placed) void settle(placed, controller, generation.current);
+    else if (placementRetry.current) void completePlacement(placementRetry.current, controller, generation.current);
+  }, [placed, settle, completePlacement, changePhase]);
 
   const onReelStop = useCallback((reel: number) => sfx.reelStop(reel), []);
   const onAnticipation = useCallback(() => sfx.anticipation(), []);
 
   const onLanded = useCallback((wins: LineWin[], tier: WinTier) => {
     sfx.stopSpinLoop();
-    if (!pending.current) return;
-    if (wins.length === 0) {
+    if (!pending.current || pending.current.payout === pending.current.amount) return;
+    if (wins.length === 0 || tier === "none") {
       sfx.lose();
       return;
     }
     sfx.win(tier);
     // Coin ticks, like a counter that rolls up.
     const ticks = tier === "small" ? 5 : tier === "big" ? 14 : 26;
-    for (let i = 0; i < ticks; i++) setTimeout(() => sfx.coin(1 + i / ticks), 300 + i * 60);
+    coinTimers.current = Array.from({ length: ticks }, (_, i) =>
+      window.setTimeout(() => sfx.coin(1 + i / ticks), 300 + i * 60),
+    );
   }, []);
 
   const onRevealDone = useCallback(() => {
+    coinTimers.current.forEach((id) => window.clearTimeout(id));
+    coinTimers.current = [];
+    if (phaseRef.current === "pending") {
+      stoppingPending.current = false;
+      setSpinning(false);
+      return;
+    }
+    if (phaseRef.current !== "revealing") return;
+    stoppingPending.current = false;
     const record = pending.current;
     pending.current = null;
     if (record) setHistory((h) => [record, ...h].slice(0, HISTORY_LIMIT));
     setSpinning(false);
     setPlaced(null);
     setSettlement(null);
-    setPhase("idle");
+    changePhase("idle");
     void refresh();
     setAutoSpins((n) => Math.max(0, n - 1));
-  }, [refresh]);
+  }, [refresh, changePhase]);
 
   // Auto spin: start the next spin when the machine is idle again.
   const spinRef = useRef(spin);
@@ -169,18 +278,24 @@ export function useSlotMachine(backend: SlotBackend) {
 
   const run = useCallback(
     async (fn: () => Promise<unknown>, ok?: string) => {
+      const version = generation.current;
       setBusy(true);
       try {
         sfx.unlock();
         await fn();
+        if (version !== generation.current) return;
         sfx.transfer();
         if (ok) toast.success(ok);
       } catch (err) {
-        sfx.error();
-        toast.error(errorMessage(err));
+        if (version === generation.current) {
+          sfx.error();
+          toast.error(errorMessage(err));
+        }
       } finally {
-        setBusy(false);
-        void refresh();
+        if (version === generation.current) {
+          setBusy(false);
+          void refresh();
+        }
       }
     },
     [refresh],
@@ -206,6 +321,10 @@ export function useSlotMachine(backend: SlotBackend) {
     busy,
     connect,
     spin,
+    retrySettlement,
+    refund: placed && settlement?.phase === "refundable" && backend.refund
+      ? () => run(() => backend.refund!(placed.betId))
+      : undefined,
     onReelStop,
     onAnticipation,
     onLanded,

@@ -6,8 +6,10 @@ export interface PaytableStats {
   combinations: number;
   /** Return to player, from 0 to 1. */
   rtp: number;
-  /** Part of the spins that win something, from 0 to 1. */
+  /** Fraction of spins with a positive gross multiplier. */
   hitRate: number;
+  /** Fraction with a multiplier above 1x, before fees and integer rounding. */
+  netWinRate: number;
   maxTotalMultiplier: number;
 }
 
@@ -17,6 +19,7 @@ export function computeStats(): PaytableStats {
   if (cached) return cached;
   let total = 0;
   let hits = 0;
+  let netWins = 0;
   let max = 0;
   let combinations = 0;
   for (let a = 0; a < STRIP_LENGTH; a++) {
@@ -27,6 +30,7 @@ export function computeStats(): PaytableStats {
         combinations++;
         total += totalMultiplier;
         if (totalMultiplier > 0) hits++;
+        if (totalMultiplier > 100) netWins++;
         if (totalMultiplier > max) max = totalMultiplier;
       }
     }
@@ -35,6 +39,7 @@ export function computeStats(): PaytableStats {
     combinations,
     rtp: total / combinations / 100,
     hitRate: hits / combinations,
+    netWinRate: netWins / combinations,
     maxTotalMultiplier: max,
   };
   return cached;

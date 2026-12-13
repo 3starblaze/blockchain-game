@@ -2,7 +2,7 @@
 
 Zodiac Slots is a prototype of a slot machine with an astrology theme.
 The game runs in the browser. The bets, the payouts and the cashout run in a Solidity contract on Ethereum.
-The random values come from drand, a public randomness network.
+The relayer can use drand quicknet, a public randomness network. By default the local setup simulates the draws.
 
 The project also has an offline build. The offline build runs the same game rules in the browser and needs no blockchain, no wallet and no network.
 
@@ -61,7 +61,7 @@ You need four terminals and MetaMask.
    npm run relayer:local
    ```
 
-   The relayer uses a local beacon by default. If the machine can connect to `api.drand.sh`, set `DRAND_SOURCE=http` to use the real drand quicknet rounds.
+   The relayer uses a local beacon by default. Run `DRAND_SOURCE=http npm run relayer:local` to use quicknet. In HTTP mode it verifies the requested round, signature and randomness before publishing. The default beacon contract still trusts its authorized relayer.
 
 4. Start the app and select "Ethereum" in the header:
 
@@ -70,6 +70,10 @@ You need four terminals and MetaMask.
    ```
 
 In MetaMask, add the network `http://127.0.0.1:8545` with chain id 31337. Import a Hardhat test account. Do not use account 0 or account 1, because they are the casino owner and the relayer. Account 0 sees the owner actions in the Casino tab.
+
+If a receipt or settlement check fails, keep the page open and retry the original transaction or bet. If the draw is still missing 100 rounds after its target, use **Refund stake**. The contract checks eligibility again when the transaction executes.
+
+**Verify** in the spin history replays the saved inputs. It checks the payout calculation, not the origin of the draw.
 
 ## Tests
 

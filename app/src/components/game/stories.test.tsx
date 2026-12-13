@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { composeStories } from "@storybook/react-vite";
+import { availableForBet } from "@/game/funding";
 import * as betStories from "./BetControls.stories";
 import * as balanceStories from "./BalancePanel.stories";
 import * as roundStories from "./RoundStatus.stories";
@@ -59,7 +60,21 @@ describe("BetControls", () => {
   it("blocks the spin when the balance is too low", () => {
     render(<LowBalance />);
     expect(screen.getByRole("button", { name: /^spin$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /auto spin/i })).toBeDisabled();
     expect(screen.getByText("Balance too low")).toBeInTheDocument();
+  });
+
+  it("requires one balance to cover the full stake and only uses the wallet on Ethereum", () => {
+    const bet = 10n ** 16n;
+    const split = { walletBalance: bet / 2n, casinoBalance: bet / 2n };
+    const { rerender } = render(<Ready bet={bet} balance={availableForBet(split, "ethereum")} />);
+    const spin = screen.getByRole("button", { name: /^spin$/i });
+    expect(spin).toBeDisabled();
+    const funded = { ...split, walletBalance: bet };
+    rerender(<Ready bet={bet} balance={availableForBet(funded, "ethereum")} />);
+    expect(spin).toBeEnabled();
+    rerender(<Ready bet={bet} balance={availableForBet(funded, "simulated")} />);
+    expect(spin).toBeDisabled();
   });
 });
 
@@ -83,9 +98,11 @@ describe("BalancePanel", () => {
     expect(screen.getByRole("button", { name: /deposit/i })).toBeDisabled();
   });
 
-  it("cannot cash out an empty balance", () => {
-    render(<Empty />);
+  it("distinguishes an empty balance from a cashable one wei", () => {
+    const { rerender } = render(<Empty />);
     expect(screen.getByRole("button", { name: /cash out/i })).toBeDisabled();
+    rerender(<Empty casinoBalance={1n} />);
+    expect(screen.getByRole("button", { name: "Cash out 0.000000000000000001 ETH" })).toBeEnabled();
   });
 });
 
@@ -95,7 +112,11 @@ describe("VerifyDialog", () => {
     render(<Win />);
     await userEvent.click(screen.getByRole("button", { name: /verify/i }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/is equal to the result/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Computed values match the local record/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/does not authenticate/)).toBeInTheDocument();
+    for (const label of ["Recorded seed", "Computed seed", "Recorded stops", "Computed stops", "Recorded multiplier", "Computed multiplier", "Recorded gross payout", "Computed gross payout"]) {
+      expect(within(dialog).getByText(label)).toBeInTheDocument();
+    }
   });
 
   it("finds a changed record", async () => {
@@ -103,7 +124,7 @@ describe("VerifyDialog", () => {
     render(<Tampered />);
     await userEvent.click(screen.getByRole("button", { name: /verify/i }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/is not equal/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/do not match the local record/)).toBeInTheDocument();
   });
 });
 

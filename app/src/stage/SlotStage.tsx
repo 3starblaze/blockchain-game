@@ -30,7 +30,7 @@ export interface SlotStageProps {
   minSpinSeconds?: number;
   onReelStop?: (reel: number) => void;
   onAnticipation?: () => void;
-  /** The reels landed. `wins` is empty for a loss. */
+  /** The reels landed. Matched lines can exist even without a net profit. */
   onLanded?: (wins: LineWin[], tier: WinTier) => void;
   /** The celebration ended. The machine can spin again. */
   onRevealDone?: () => void;
@@ -54,7 +54,7 @@ export function SlotStage(props: SlotStageProps) {
   }, []);
 
   return (
-    <div ref={host} className={props.className ?? "relative aspect-[3/2] w-full"} data-testid="slot-stage">
+    <div ref={host} className={`relative [&_canvas]:absolute [&_canvas]:inset-0 [&_canvas]:!h-full [&_canvas]:!w-full ${props.className ?? "aspect-[3/2] w-full"}`} data-testid="slot-stage">
       {fontsReady && (
         <Application resizeTo={host} backgroundAlpha={0} antialias autoDensity resolution={Math.min(2, window.devicePixelRatio || 1)}>
           <Scene {...props} />
@@ -120,6 +120,10 @@ function Scene({
   useEffect(() => {
     if (spinning) {
       setWins([]);
+      setBanner((previous) => ({ ...previous, tier: "none" }));
+      particles.current.clear();
+      fountain.current = 0;
+      flashAlpha.current = 0;
       setEnergy(1);
       shake.current.add(0.15);
     }
@@ -129,7 +133,7 @@ function Scene({
     (reel: number) => {
       shake.current.add(0.22);
       const x = reelCenterX(reel);
-      for (const y of [CENTER_Y - WINDOW_HEIGHT / 2, CENTER_Y + WINDOW_HEIGHT / 2]) {
+      for (const y of result && result.tier !== "none" ? [CENTER_Y - WINDOW_HEIGHT / 2, CENTER_Y + WINDOW_HEIGHT / 2] : []) {
         particles.current.burst({
           x,
           y,
@@ -143,7 +147,7 @@ function Scene({
       }
       onReelStop?.(reel);
     },
-    [onReelStop],
+    [onReelStop, result],
   );
 
   const handleAllStopped = useCallback(() => {
@@ -152,8 +156,8 @@ function Scene({
     const w = res?.wins ?? [];
     const tier = res?.tier ?? "none";
     onLanded?.(w, tier);
-    if (w.length > 0 && res) {
-      setWins(w);
+    setWins(w);
+    if (w.length > 0 && res && tier !== "none") {
       setBanner({ tier, text: res.amountText, key: Date.now() });
       shake.current.add(TRAUMA[tier]);
       if (tier === "mega") flashAlpha.current = 0.9;
@@ -231,7 +235,7 @@ function Scene({
         />
         <Constellation wins={wins} />
         <pixiContainer ref={fxLayer} />
-        <WinBanner tier={banner.tier} amountText={banner.text} showKey={banner.key} />
+        {banner.tier !== "none" && <WinBanner tier={banner.tier} amountText={banner.text} showKey={banner.key} />}
       </pixiContainer>
       <pixiGraphics ref={flash} draw={drawFlash} alpha={0} blendMode="add" />
     </pixiContainer>

@@ -22,19 +22,19 @@ export function ledgerEntryFromEvent(e: CasinoEvent, time = Date.now(), txHash?:
         from: "Player casino balance",
         to: "Open bet",
         amount: e.amount,
-        note: `Bet #${e.betId} waits for drand round ${e.round}. The bankroll locks ${formatEth(e.locked, 6)} ETH for the top win.`,
+        note: `Bet #${e.betId} waits for round ${e.round}. The bankroll locks ${formatEth(e.locked)} ETH for the maximum payout.`,
       };
     case "SpinSettled":
       return {
         ...base,
         kind: "bet-settled",
-        from: "Open bet",
-        to: e.payout > 0n ? "Player casino balance" : "House bankroll",
+        from: "Stake and reserve",
+        to: "Player casino balance",
         amount: e.payout,
         note:
           e.payout > 0n
-            ? `Bet #${e.betId} won ${e.totalMultiplier / 100}x. The rest of the stake and the lock go back to the bankroll.`
-            : `Bet #${e.betId} lost. The stake and the lock go to the bankroll.`,
+            ? `Bet #${e.betId} returned ${e.totalMultiplier / 100}x the stake. The remainder goes to the bankroll.`
+            : `Bet #${e.betId} paid nothing. The stake and the reserve go to the bankroll.`,
       };
     case "SpinRefunded":
       return { ...base, kind: "bet-refunded", from: "Open bet", to: "Player casino balance", amount: e.amount };

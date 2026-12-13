@@ -10,7 +10,7 @@ export interface BetControlsProps {
   bet: bigint;
   minBet: bigint;
   maxBet: bigint;
-  /** Player casino balance, to warn when it is too low. */
+  /** Largest single balance available to pay the whole bet. */
   balance?: bigint;
   disabled?: boolean;
   spinning?: boolean;
@@ -46,7 +46,7 @@ export function BetControls({
       <div className="flex-1 space-y-2">
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Bet</span>
-          <span className="font-display text-lg text-primary" data-testid="bet-amount">
+          <span className="break-all text-right font-display text-lg text-primary" data-testid="bet-amount">
             {formatEth(bet)} ETH
           </span>
         </div>
@@ -71,16 +71,16 @@ export function BetControls({
           <span>
             Limits {formatEth(minBet)} to {formatEth(maxBet)} ETH
           </span>
-          <Badge variant="outline">Top win {formatEth((bet * BigInt(MAX_TOTAL_MULTIPLIER)) / 100n)} ETH</Badge>
+          <Badge variant="outline" className="whitespace-normal">Max payout {formatEth((bet * BigInt(MAX_TOTAL_MULTIPLIER)) / 100n)} ETH</Badge>
           {low && <Badge variant="destructive">Balance too low</Badge>}
         </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-center gap-2">
         {onAutoSpin && (
           <Button
             variant={autoSpins > 0 ? "secondary" : "outline"}
             onClick={() => onAutoSpin(autoSpins > 0 ? 0 : 10)}
-            disabled={disabled && autoSpins === 0}
+            disabled={(disabled || low) && autoSpins === 0}
             aria-label={autoSpins > 0 ? "Stop auto spin" : "Auto spin 10 times"}
           >
             <Repeat />

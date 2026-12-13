@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Sparkle } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,10 +18,11 @@ import {
   SpinHistory,
   WinLines,
 } from "@/components/game";
+import { SpinAmounts } from "@/components/game/SpinAmounts";
 import { EthereumBackend, SimulatedBackend, ethereumConfigFromEnv, type BackendKind, type SlotBackend } from "@/backend";
+import { availableForBet } from "@/game/funding";
 import { useSlotMachine } from "@/hooks/useSlotMachine";
 import { SlotStage } from "@/stage/SlotStage";
-import { formatEth } from "@/lib/format";
 
 const ethConfig = ethereumConfigFromEnv();
 
@@ -33,8 +36,6 @@ export default function App() {
         : new SimulatedBackend({ periodSeconds: fastRounds ? 1 : 3 }),
     [mode, fastRounds],
   );
-  useEffect(() => () => backend.dispose?.(), [backend]);
-
   return (
     <TooltipProvider>
       <Game
@@ -61,32 +62,38 @@ interface GameProps {
 function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: GameProps) {
   const m = useSlotMachine(backend);
   const s = m.state;
-  const busy = m.phase !== "idle";
+  const busy = m.busy || m.phase !== "idle";
   const last = m.history[0];
 
   // Space starts a spin.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || (e.target as HTMLElement)?.closest("input, button, [role=slider]")) return;
+      if (e.code !== "Space" || e.repeat || e.defaultPrevented || busy || m.autoSpins > 0) return;
+      if ((e.target as HTMLElement)?.closest("input, button, a, textarea, select, [role=slider], [role=dialog], [contenteditable]")) return;
       e.preventDefault();
       void m.spin();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [m]);
+  }, [busy, m]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-3 md:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-glow font-display text-3xl font-extrabold tracking-widest text-primary md:text-4xl">
-            ✦ Zodiac Slots ✦
+          <h1 className="text-glow flex items-center gap-2 font-display text-2xl font-extrabold tracking-widest text-primary sm:text-3xl md:text-4xl">
+            <Sparkle className="size-[0.8em] fill-current" aria-hidden />
+            Zodiac Slots
+            <Sparkle className="size-[0.8em] fill-current" aria-hidden />
           </h1>
-          <p className="text-xs text-muted-foreground">On-chain bets. drand randomness. Fair by design.</p>
+          <p className="text-xs text-muted-foreground">
+            {mode === "simulated" ? "Simulated funds and draws." : "Ethereum contract."} Check each payout in your spin history.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ModeSwitcher
             mode={mode}
+            disabled={busy || m.autoSpins > 0}
             ethereumAvailable={ethConfig !== null}
             connected={m.connected}
             address={s?.player}
@@ -101,7 +108,7 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
       </header>
 
       <main className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
           <Card className="overflow-hidden p-0">
             <SlotStage
               spinning={m.spinning}
@@ -118,19 +125,37 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
             bet={m.bet}
             minBet={s?.minBet ?? 10n ** 15n}
             maxBet={s?.maxBet ?? 10n ** 17n}
-            // On Ethereum, a spin can take the bet from the wallet (depositAndSpin).
-            balance={s ? s.casinoBalance + (mode === "ethereum" ? s.walletBalance : 0n) : undefined}
-            disabled={busy || !m.connected}
-            spinning={busy}
+            balance={s ? availableForBet(s, mode) : undefined}
+            disabled={busy || !m.connected || !s || m.autoSpins > 0}
+            spinning={m.spinning}
             autoSpins={m.autoSpins}
             onBetChange={m.setBet}
             onSpin={() => void m.spin()}
             onAutoSpin={m.setAutoSpins}
           />
-          <RoundStatus phase={m.phase} placed={m.placed} settlement={m.settlement} latestRound={s?.latestRound} />
+          <RoundStatus
+            phase={m.phase}
+            placed={m.placed}
+            settlement={m.settlement}
+            latestRound={s?.latestRound}
+            simulated={mode === "simulated"}
+          />
+          {m.refund && (
+            <Button disabled={m.busy} variant="outline" onClick={m.refund}>Refund stake</Button>
+          )}
+          {m.phase === "pending" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+              <p role="status" className="text-sm">
+                {m.placed ? `Check bet #${m.placed.betId} again.` : "Check the submitted transaction again."} No new stake is sent.
+              </p>
+              <Button disabled={m.busy || m.spinning} onClick={m.retrySettlement}>
+                {m.placed ? "Retry settlement" : "Check receipt"}
+              </Button>
+            </div>
+          )}
         </section>
 
-        <aside>
+        <aside className="min-w-0">
           <Tabs defaultValue="player">
             <TabsList className="w-full">
               <TabsTrigger value="player">Player</TabsTrigger>
@@ -142,19 +167,15 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
                 address={s?.player}
                 walletBalance={s?.walletBalance ?? 0n}
                 casinoBalance={s?.casinoBalance ?? 0n}
-                busy={m.busy || busy || !m.connected}
+                busy={busy || !m.connected || m.autoSpins > 0}
                 onDeposit={m.deposit}
                 onCashout={m.cashout}
               />
               {last && (
                 <Card>
                   <CardContent className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-display">Last spin</span>
-                      <span className={last.payout > 0n ? "font-display text-primary" : "text-muted-foreground"}>
-                        {last.payout > 0n ? `+${formatEth(last.payout)} ETH` : "no win"}
-                      </span>
-                    </div>
+                    <div className="font-display">Last spin</div>
+                    <SpinAmounts payout={last.payout} amount={last.amount} />
                     <WinLines wins={last.wins} />
                   </CardContent>
                 </Card>
@@ -169,7 +190,7 @@ function Game({ backend, mode, fastRounds, onModeChange, onFastRoundsChange }: G
                 lockedLiability={s?.lockedLiability ?? 0n}
                 maxBet={s?.maxBet ?? 0n}
                 records={m.history}
-                busy={m.busy || !m.connected}
+                busy={busy || !m.connected || m.autoSpins > 0}
                 onFund={m.fundHouse}
                 onWithdraw={m.withdrawHouse}
               />

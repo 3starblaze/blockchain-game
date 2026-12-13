@@ -47,6 +47,8 @@ export interface PlacedBet {
   round: number;
   amount: bigint;
   txHash?: Hex;
+  /** Block containing the placement receipt, when known. */
+  blockNumber?: bigint;
 }
 
 export interface SettledSpin extends PlacedBet {
@@ -57,6 +59,7 @@ export interface SettledSpin extends PlacedBet {
 export type SettlementStatus =
   | { phase: "waiting-round"; round: number; latestRound: number; secondsLeft: number }
   | { phase: "publishing" }
+  | { phase: "refundable" }
   | { phase: "settling" };
 
 /**
@@ -72,6 +75,8 @@ export interface SlotBackend {
   cashout(): Promise<bigint>;
   spin(amount: bigint): Promise<PlacedBet>;
   waitForSettlement(bet: PlacedBet, onStatus?: (s: SettlementStatus) => void, signal?: AbortSignal): Promise<SettledSpin>;
+  /** Available on chain when a draw has not been posted by the timeout. */
+  refund?(betId: bigint): Promise<void>;
   fundHouse(amount: bigint): Promise<void>;
   withdrawHouse(amount: bigint): Promise<void>;
   /** Calls the listener for each new ledger entry. Returns a function that stops the listener. */
@@ -91,6 +96,14 @@ export class BackendError extends Error {
   }
 }
 
+/** A stake was submitted, but its receipt is not yet available. Retry only reads that receipt. */
+export class PlacementPendingError extends BackendError {
+  constructor(public readonly txHash: Hex, public readonly retry: () => Promise<PlacedBet>) {
+    super(`Placement transaction ${txHash} is awaiting confirmation. Retry to check it.`, "PlacementPending");
+    this.name = "PlacementPendingError";
+  }
+}
+
 /** Messages for the error codes of the contract and of the simulated casino. */
 export const ERROR_MESSAGES: Record<string, string> = {
   BetOutOfRange: "The bet is outside the table limits.",
@@ -101,6 +114,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   NotOwner: "Only the casino owner can do this.",
   ZeroAmount: "The amount must be more than zero.",
   RoundNotPublished: "The drand round is not on chain yet.",
+  RoundAlreadyPublished: "The draw was published. The bet can now be settled.",
+  TooEarlyForRefund: "The chain has not reached the refund deadline yet.",
 };
 
 export function errorMessage(err: unknown): string {

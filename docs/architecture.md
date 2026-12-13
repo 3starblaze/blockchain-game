@@ -14,7 +14,7 @@ contracts (Solidity)     app (React, PixiJS)
 
 ## game-core
 
-game-core is plain TypeScript. Its only dependency is `viem`, for `keccak256` and `sha256`.
+game-core uses `viem` for `keccak256` and `sha256`. Only the HTTP draw path loads `drand-client` for quicknet signature checks.
 
 | File | Content |
 | --- | --- |
@@ -56,14 +56,16 @@ The app has these layers:
 
 ### The game loop
 
-`useSlotMachine` moves through four phases:
+`useSlotMachine` normally moves through four phases:
 
 1. `placing`: the app sends the bet. The reels start to spin at once.
 2. `waiting`: the app waits for the drand round of the bet and for the settle transaction.
 3. `revealing`: the app gives the stops to the stage. The reels stop one by one. If the first two reels match on a payline, the last reel spins longer.
 4. `idle`: the celebration ended. The player can spin again.
 
-The stage tells the hook when each reel lands and when the celebration ends. The hook plays the sounds at these times.
+If a submitted transaction or settlement cannot be confirmed, the machine pauses in `pending` and stops auto spin. A retry checks the existing transaction or bet. It does not place another stake. A refund or a cancelled placement adds no spin to history.
+
+The stage tells the hook when each reel lands and when the reveal ends. The hook plays win sounds only if the payout exceeds the stake. The history shows the gross payout and the net result before gas fees.
 
 ### Game feel
 
@@ -73,7 +75,7 @@ The stage adds these effects:
 - Motion blur on the reels, with a vertical blur filter and a stretch of the symbols.
 - Reels that brake at a constant rate, go a little past the stop, and spring back.
 - Constellation lines that draw from star to star over each winning payline.
-- Particle bursts at each reel stop and each winning cell, and a star fountain for big wins.
+- Particle bursts for profitable spins and a star fountain for big wins.
 - A screen flash and a large banner for big wins.
 - Stars that fall fast while the reels spin, and a zodiac wheel that turns faster.
 

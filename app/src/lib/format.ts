@@ -1,11 +1,11 @@
 import { formatEther } from "viem";
 
-/** Formats wei as ETH with at most `digits` decimals. */
-export function formatEth(wei: bigint, digits = 4): string {
-  const s = formatEther(wei);
-  const [int, frac = ""] = s.split(".");
-  const trimmed = frac.slice(0, digits).replace(/0+$/, "");
-  return trimmed ? `${int}.${trimmed}` : int;
+/** Preserve every wei unless a compact display explicitly requests fewer decimals. */
+export function formatEth(wei: bigint, digits = 18): string {
+  const amount = formatEther(wei);
+  const point = amount.indexOf(".");
+  if (point < 0 || amount.length <= point + 1 + digits) return amount;
+  return `${amount.slice(0, point + 1 + digits)}…`;
 }
 
 export function shortAddress(addr: string): string {

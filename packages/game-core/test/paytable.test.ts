@@ -88,8 +88,9 @@ describe("exact stats", () => {
     expect(stats.rtp).toBeLessThan(0.97);
   });
 
-  it("lets about 30% of spins win", () => {
-    expect(stats.hitRate).toBeGreaterThan(0.25);
-    expect(stats.hitRate).toBeLessThan(0.35);
+  it("distinguishes payouts from profits over the reel strips", () => {
+    expect(stats.hitRate).toBe(9834 / 32768);
+    expect(stats.netWinRate).toBe(1290 / 32768);
+    expect(stats.rtp).toBe(31425 / 32768);
   });
 });

@@ -15,7 +15,7 @@ export interface CasinoPanelProps {
   houseBalance: bigint;
   lockedLiability: bigint;
   maxBet: bigint;
-  /** Spins of this session, for the profit numbers. */
+  /** Recent spins kept by the game. */
   records: SpinRecord[];
   busy?: boolean;
   onFund: (amount: bigint) => void;
@@ -26,8 +26,8 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
   return (
     <div className="rounded-lg border bg-background/40 p-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="font-display text-lg">{value}</div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
+      <div className="break-words font-display text-lg">{value}</div>
+      {hint && <div className="break-words text-[11px] text-muted-foreground">{hint}</div>}
     </div>
   );
 }
@@ -62,11 +62,11 @@ export function CasinoPanel({ owner, isOwner, houseBalance, lockedLiability, max
       <CardContent className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <Stat label="Free bankroll" value={`${formatEth(houseBalance)} ETH`} hint={`covers ${maxBetsCovered} max bets at once`} />
-          <Stat label="Locked for open bets" value={`${formatEth(lockedLiability)} ETH`} hint="comes back when bets settle" />
+          <Stat label="Locked for open bets" value={`${formatEth(lockedLiability)} ETH`} hint="reserved for possible payouts" />
           <Stat label="House edge" value={`${((1 - stats.rtp) * 100).toFixed(2)}%`} hint={`RTP ${(stats.rtp * 100).toFixed(2)}%`} />
           <Stat
-            label="Session profit"
-            value={`${profit < 0n ? "-" : ""}${formatEth(profit < 0n ? -profit : profit)} ETH`}
+            label="Recent house profit"
+            value={`${formatEth(profit)} ETH`}
             hint={`${records.length} spins, ${formatEth(wagered)} ETH bet`}
           />
         </div>
@@ -75,12 +75,12 @@ export function CasinoPanel({ owner, isOwner, houseBalance, lockedLiability, max
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Lock className="size-3" /> Only the owner can take money out. Locked funds stay until the bets settle.
           </div>
-          <div className="flex gap-2">
-            <Input aria-label="Bankroll amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
-            <Button variant="secondary" disabled={busy || !parsed} onClick={() => parsed && onFund(parsed)}>
+          <div className="flex flex-wrap gap-2">
+            <Input className="min-w-24 flex-1" aria-label="Bankroll amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            <Button variant="secondary" disabled={busy || !parsed || parsed < 0n} onClick={() => parsed && onFund(parsed)}>
               <TrendingUp /> Fund
             </Button>
-            <Button variant="outline" disabled={busy || !parsed || !isOwner} onClick={() => parsed && onWithdraw(parsed)}>
+            <Button variant="outline" disabled={busy || !parsed || parsed < 0n || parsed > houseBalance || !isOwner} onClick={() => parsed && onWithdraw(parsed)}>
               Withdraw
             </Button>
           </div>

@@ -38,13 +38,13 @@ export function BalancePanel({ address, walletBalance, casinoBalance, busy, onDe
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg border bg-background/40 p-3">
             <div className="text-xs text-muted-foreground">Wallet</div>
-            <div className="font-display text-lg" data-testid="wallet-balance">
-              {formatEth(walletBalance)} ETH
+            <div className="break-words font-display text-lg" data-testid="wallet-balance" title={`${formatEth(walletBalance)} ETH`}>
+              {formatEth(walletBalance, 4)} ETH
             </div>
           </div>
           <div className="rounded-lg border border-primary/40 bg-primary/10 p-3">
             <div className="text-xs text-muted-foreground">In casino</div>
-            <div className="font-display text-lg text-primary" data-testid="casino-balance">
+            <div className="break-words font-display text-lg text-primary" data-testid="casino-balance">
               {formatEth(casinoBalance)} ETH
             </div>
           </div>
@@ -55,7 +55,7 @@ export function BalancePanel({ address, walletBalance, casinoBalance, busy, onDe
             <ArrowDownToLine /> Deposit
           </Button>
         </div>
-        <Button className="w-full" variant="outline" disabled={busy || casinoBalance === 0n} onClick={onCashout}>
+        <Button className="h-auto min-h-9 w-full whitespace-normal break-words" variant="outline" disabled={busy || casinoBalance === 0n} onClick={onCashout}>
           <ArrowUpFromLine /> Cash out {formatEth(casinoBalance)} ETH
         </Button>
       </CardContent>

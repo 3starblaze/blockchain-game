@@ -11,11 +11,12 @@ import {
   type PublicClient,
   type WalletClient,
 } from "viem";
-import { QUICKNET, resolveSpin, roundAt, timeOfRound, type CasinoEvent } from "@zodiac/game-core";
+import { QUICKNET, REFUND_AFTER_ROUNDS, resolveSpin, roundAt, timeOfRound, type CasinoEvent } from "@zodiac/game-core";
 import { drandBeaconAbi, zodiacSlotsAbi } from "@/chain/abis";
 import { ledgerEntryFromEvent } from "./ledger";
 import {
   BackendError,
+  PlacementPendingError,
   type BackendState,
   type LedgerEntry,
   type PlacedBet,
@@ -61,6 +62,8 @@ export class EthereumBackend implements SlotBackend {
   private readonly entries: LedgerEntry[] = [];
   private readonly listeners = new Set<(e: LedgerEntry) => void>();
   private unwatch?: () => void;
+  private connectionVersion = 0;
+  private readonly pendingTx = new Map<bigint, Hex>();
   private readonly chain;
 
   constructor(private readonly cfg: EthereumConfig) {
@@ -79,16 +82,33 @@ export class EthereumBackend implements SlotBackend {
   }
 
   async connect() {
+    const version = ++this.connectionVersion;
     const provider = window.ethereum;
     if (!provider) throw new BackendError("No wallet found. Install MetaMask, or use the offline demo.");
-    this.wallet = createWalletClient({ chain: this.chain, transport: custom(provider) });
-    const [account] = await this.wallet.requestAddresses();
-    this.account = account;
+    const wallet = createWalletClient({ chain: this.chain, transport: custom(provider) });
+    const [account] = await wallet.requestAddresses();
+    if (version !== this.connectionVersion || window.ethereum !== provider) throw new BackendError("Connection superseded.");
+    if (!account) throw new BackendError("The wallet did not provide an account.");
     try {
-      await this.wallet.switchChain({ id: this.cfg.chainId });
-    } catch {
-      await this.wallet.addChain({ chain: this.chain });
+      await wallet.switchChain({ id: this.cfg.chainId });
+    } catch (error) {
+      let cause: unknown = error;
+      let unknownChain = false;
+      while (cause && typeof cause === "object") {
+        if ("code" in cause && cause.code === 4902) { unknownChain = true; break; }
+        cause = "cause" in cause ? cause.cause : undefined;
+      }
+      if (!unknownChain) throw error;
+      if (version !== this.connectionVersion || window.ethereum !== provider) throw new BackendError("Connection superseded.");
+      await wallet.addChain({ chain: this.chain });
     }
+    const [accounts, chainId] = await Promise.all([wallet.getAddresses(), wallet.getChainId()]);
+    if (version !== this.connectionVersion || window.ethereum !== provider) throw new BackendError("Connection superseded.");
+    if (chainId !== this.cfg.chainId || accounts[0]?.toLowerCase() !== account.toLowerCase()) {
+      throw new BackendError("Wallet account or network changed while connecting.");
+    }
+    this.wallet = wallet;
+    this.account = account;
     this.watchEvents();
     return account;
   }
@@ -99,9 +119,20 @@ export class EthereumBackend implements SlotBackend {
       address: this.cfg.slots,
       abi: zodiacSlotsAbi,
       fromBlock: 0n,
+      strict: true,
       onLogs: (logs) => {
         for (const log of logs) {
-          const ev = { type: log.eventName, ...(log.args as object) } as CasinoEvent;
+          let ev: CasinoEvent;
+          switch (log.eventName) {
+            case "HouseFunded": ev = { type: log.eventName, from: log.args.from, amount: log.args.amount }; break;
+            case "HouseWithdrawn": ev = { type: log.eventName, to: log.args.to, amount: log.args.amount }; break;
+            case "Deposited": ev = { type: log.eventName, ...log.args }; break;
+            case "SpinRefunded": ev = { type: log.eventName, ...log.args }; break;
+            case "CashedOut": ev = { type: log.eventName, ...log.args }; break;
+            case "SpinRequested": ev = { type: log.eventName, ...log.args, round: Number(log.args.round) }; break;
+            case "SpinSettled": ev = { type: log.eventName, ...log.args, totalMultiplier: Number(log.args.totalMultiplier) }; break;
+            default: continue;
+          }
           const entry = ledgerEntryFromEvent(ev, Date.now(), log.transactionHash ?? undefined);
           this.entries.push(entry);
           for (const l of this.listeners) l(entry);
@@ -119,9 +150,9 @@ export class EthereumBackend implements SlotBackend {
     }) as Promise<T>;
   }
 
-  private async write(functionName: string, args: unknown[] = [], value?: bigint): Promise<Hex> {
+  private async send(functionName: string, args: unknown[] = [], value?: bigint): Promise<Hex> {
     const account = this.requireAccount();
-    const hash = await this.wallet!.writeContract({
+    return this.wallet!.writeContract({
       account,
       chain: this.chain,
       address: this.cfg.slots,
@@ -130,8 +161,17 @@ export class EthereumBackend implements SlotBackend {
       args: args as never,
       value,
     } as never);
+  }
+
+  private async receipt(hash: Hex) {
     const receipt = await this.client.waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") throw new BackendError(`Transaction ${hash} failed.`);
+    return receipt;
+  }
+
+  private async write(functionName: string, args: unknown[] = [], value?: bigint): Promise<Hex> {
+    const hash = await this.send(functionName, args, value);
+    await this.receipt(hash);
     return hash;
   }
 
@@ -173,31 +213,91 @@ export class EthereumBackend implements SlotBackend {
   async spin(amount: bigint): Promise<PlacedBet> {
     const player = this.requireAccount();
     const balance = await this.read<bigint>("balanceOf", [player]);
-    const hash = balance >= amount ? await this.write("spin", [amount]) : await this.write("depositAndSpin", [], amount);
-    const receipt = await this.client.getTransactionReceipt({ hash });
-    const [ev] = parseEventLogs({ abi: zodiacSlotsAbi, logs: receipt.logs, eventName: "SpinRequested" });
-    return { betId: ev.args.betId, round: Number(ev.args.round), amount, txHash: hash };
+    const hash = balance >= amount ? await this.send("spin", [amount]) : await this.send("depositAndSpin", [], amount);
+    const retry = async (): Promise<PlacedBet> => {
+      let receipt;
+      try {
+        receipt = await this.client.waitForTransactionReceipt({ hash });
+      } catch {
+        throw new PlacementPendingError(hash, retry);
+      }
+      if (receipt.status !== "success") throw new BackendError(`Transaction ${hash} failed.`);
+      let events;
+      try {
+        events = parseEventLogs({ abi: zodiacSlotsAbi, logs: receipt.logs, eventName: "SpinRequested", strict: true });
+      } catch {
+        throw new PlacementPendingError(hash, retry);
+      }
+      const ev = events.find((e) => e.address.toLowerCase() === this.cfg.slots.toLowerCase()
+        && e.args.player.toLowerCase() === player.toLowerCase() && e.args.amount === amount);
+      // The transaction succeeded, so do not allow another stake if the receipt is malformed.
+      if (!ev) {
+        if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+          throw new BackendError(`Transaction ${hash} was replaced without placing a bet.`);
+        }
+        throw new PlacementPendingError(hash, retry);
+      }
+      return { betId: ev.args.betId, round: Number(ev.args.round), amount, txHash: receipt.transactionHash, blockNumber: receipt.blockNumber };
+    };
+    return retry();
+  }
+
+  /** If an RPC call failed after submission, recheck its receipt before asking the wallet again. */
+  private async finishBet(action: "settle" | "refund", betId: bigint) {
+    let hash = this.pendingTx.get(betId);
+    if (!hash) {
+      hash = await this.send(action, [betId]);
+      this.pendingTx.set(betId, hash);
+    }
+    try {
+      const receipt = await this.receipt(hash);
+      if (receipt.transactionHash !== hash && !parseEventLogs({
+        abi: zodiacSlotsAbi, logs: receipt.logs, eventName: ["SpinSettled", "SpinRefunded"],
+      }).some((ev) => ev.args.betId === betId && ev.address.toLowerCase() === this.cfg.slots.toLowerCase())) {
+        throw new BackendError("The wallet replaced the transaction without closing the bet.");
+      }
+    } catch (err) {
+      if (err instanceof BackendError) this.pendingTx.delete(betId);
+      throw err;
+    }
+  }
+
+  async refund(betId: bigint) {
+    await this.finishBet("refund", betId);
   }
 
   async waitForSettlement(bet: PlacedBet, onStatus?: (s: SettlementStatus) => void, signal?: AbortSignal) {
     const started = Date.now();
-    for (;;) {
-      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    let settlementSent = false;
+    const checkResult = async (): Promise<SettledSpin | undefined> => {
       const logs = await this.client.getContractEvents({
-        address: this.cfg.slots,
-        abi: zodiacSlotsAbi,
-        eventName: "SpinSettled",
-        args: { betId: bet.betId },
-        fromBlock: 0n,
+        address: this.cfg.slots, abi: zodiacSlotsAbi, eventName: "SpinSettled",
+        args: { betId: bet.betId }, fromBlock: bet.blockNumber ?? 0n, strict: true,
       });
-      if (logs.length > 0) {
-        const args = logs[0].args as { randomness: Hex; stops: readonly number[]; payout: bigint };
+      if (logs.length) {
+        const args = logs[0].args;
         const outcome = resolveSpin(args.randomness, bet.betId, bet.amount);
-        if (outcome.payout !== args.payout || outcome.stops.some((s, i) => s !== Number(args.stops[i]))) {
+        if (outcome.payout !== args.payout || BigInt(outcome.totalMultiplier) !== args.totalMultiplier ||
+            args.stops.length !== 3 || outcome.stops.some((s, i) => s !== Number(args.stops[i]))) {
           throw new BackendError("The contract result is not equal to the result of game-core.");
         }
-        return { ...bet, randomness: args.randomness, outcome } satisfies SettledSpin;
+        this.pendingTx.delete(bet.betId);
+        return { ...bet, randomness: args.randomness, outcome };
       }
+      const refunds = await this.client.getContractEvents({
+        address: this.cfg.slots, abi: zodiacSlotsAbi, eventName: "SpinRefunded",
+        args: { betId: bet.betId }, fromBlock: bet.blockNumber ?? 0n, strict: true,
+      });
+      if (refunds.length) {
+        this.pendingTx.delete(bet.betId);
+        throw new BackendError("The bet was refunded.", "BetRefunded");
+      }
+    };
+    for (;;) {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      const result = await checkResult();
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (result) return result;
 
       const now = Date.now() / 1000;
       const latest = roundAt(QUICKNET, Math.floor(now));
@@ -216,12 +316,22 @@ export class EthereumBackend implements SlotBackend {
           args: [BigInt(bet.round)],
         })) as Hex;
         if (randomness === ZERO32) {
-          onStatus?.({ phase: "publishing" });
+          // Local time is an estimate. The contract rechecks block time and publication atomically.
+          onStatus?.({ phase: latest >= bet.round + REFUND_AFTER_ROUNDS ? "refundable" : "publishing" });
         } else {
           onStatus?.({ phase: "settling" });
           // Anybody can settle. If the relayer is slow, the player settles the bet.
-          if (Date.now() - started > 15_000) {
-            await this.write("settle", [bet.betId]);
+          if (!settlementSent && Date.now() - started > 15_000) {
+            if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+            try {
+              await this.finishBet("settle", bet.betId);
+              settlementSent = true;
+            } catch (err) {
+              // A relayer may have won the race, including while the wallet was open.
+              const raced = await checkResult();
+              if (raced) return raced;
+              throw err;
+            }
           }
         }
       }
@@ -249,7 +359,9 @@ export class EthereumBackend implements SlotBackend {
   }
 
   dispose() {
+    this.connectionVersion++;
+    this.account = undefined;
+    this.wallet = undefined;
     this.unwatch?.();
   }
 }
-

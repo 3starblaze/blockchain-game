@@ -87,6 +87,8 @@ The tests have three parts:
 - contracts (Hardhat and Mocha): the money flow, the access rules, and a parity test that compares 300 contract results with game-core.
 - app (Vitest and jsdom): the reel motion, the screen shake, the sounds, the backends, the game hook, and each Storybook story.
 
+On every push and pull request, [CI](.github/workflows/ci.yml) runs the tests and type checks, checks that the app's contract ABIs are up to date, and builds both the regular app and the offline demo. If you change a contract interface, run `npm run export-abi -w @zodiac/contracts` and commit the regenerated file.
+
 To open Storybook, run `npm run storybook`.
 
 ## Documents

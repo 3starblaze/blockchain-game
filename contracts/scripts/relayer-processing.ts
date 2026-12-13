@@ -28,12 +28,12 @@ type Processing = {
 
 export async function processPending(pending: Map<bigint, bigint>, latest: number, io: Processing) {
   for (const [betId, round] of pending) {
+    if (Number(round) > latest) continue;
     try {
       if (await io.status(betId) !== 1) {
         pending.delete(betId);
         continue;
       }
-      if (Number(round) > latest) continue;
       if (await io.randomness(round) === `0x${"0".repeat(64)}`) {
         const signature = await io.signature(Number(round));
         const receipt = await io.receipt(await io.publish(round, signature));

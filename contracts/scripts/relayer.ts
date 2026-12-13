@@ -49,15 +49,20 @@ async function main() {
         fromBlock = head + 1n;
       }
 
-      const latest = roundAt(QUICKNET, Math.floor(Date.now() / 1000));
-      await processPending(pending, latest, {
-        status: async (betId) => (await slots.read.bets([betId]))[3],
-        randomness: (round) => beacon.read.randomnessOf([round]),
-        signature: async (round) => (await getRound(round)).signature,
-        publish: (round, signature) => beacon.write.publish([round, signature]),
-        settle: (betId) => slots.write.settle([betId]),
-        receipt: (hash) => publicClient.waitForTransactionReceipt({ hash }),
-      });
+      if (pending.size > 0) {
+        // A local node's next block can lag the wall clock. Wait for both
+        // clocks before fetching the draw and submitting a publication.
+        const nextBlock = await publicClient.getBlock({ blockTag: "pending" });
+        const latest = roundAt(QUICKNET, Math.min(Number(nextBlock.timestamp), Math.floor(Date.now() / 1000)));
+        await processPending(pending, latest, {
+          status: async (betId) => (await slots.read.bets([betId]))[3],
+          randomness: (round) => beacon.read.randomnessOf([round]),
+          signature: async (round) => (await getRound(round)).signature,
+          publish: (round, signature) => beacon.write.publish([round, signature]),
+          settle: (betId) => slots.write.settle([betId]),
+          receipt: (hash) => publicClient.waitForTransactionReceipt({ hash }),
+        });
+      }
     } catch (err) {
       console.error("relayer error:", (err as Error).message);
     }

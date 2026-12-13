@@ -11,4 +11,7 @@ coverage/
 contracts/artifacts/
 contracts/cache/
 contracts/deployments/localhost.json
+contracts/scripts/sepolia/run.json
+contracts/scripts/sepolia/rehearsal.json
+*.key
 contracts/typechain-types/

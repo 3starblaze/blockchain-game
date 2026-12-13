@@ -1,0 +1,52 @@
+{
+  "bet": [
+    "0xb52374449FfC0d457D922D40Ad4E27Dc6a9cdCA5",
+    "1000000000000",
+    "34790570",
+    2,
+    "64500000000000"
+  ],
+  "house": "701000000000000",
+  "locked": "0",
+  "player": "0",
+  "draw": {
+    "round": 34790570,
+    "signature": "0xa84cb4ffad78bb5d4d7fcf5bec391d8db487ef821028f9020660595d7b439a6db46440b5ca7fcf307b96d5d70127c9e7",
+    "randomness": "0x50ff366bbb8a6fd195113208d0cda8934808ba3b47979d282b5855157007b2c6"
+  },
+  "ev": {
+    "betId": "1",
+    "player": "0xb52374449FfC0d457D922D40Ad4E27Dc6a9cdCA5",
+    "payout": "0",
+    "stops": [
+      5,
+      31,
+      30
+    ],
+    "totalMultiplier": "0",
+    "randomness": "0x50ff366bbb8a6fd195113208d0cda8934808ba3b47979d282b5855157007b2c6"
+  },
+  "gas": [
+    [
+      "0x71f03e07912c4c325a2fe268557d6daba1ea3bf43a4e2136174f305ca7a2db27",
+      "12329852",
+      "success",
+      "392720",
+      "13"
+    ],
+    [
+      "0x1a07eb3fd930b25b0c85665ab32127656cf6c7fe3d790f3ffcca697f89c1fa0f",
+      "12329854",
+      "success",
+      "135220",
+      "26"
+    ],
+    [
+      "0x5d0458d4e0b3f327bc703f2c7a70626917c36db662ce5010481fc9725d5cb881",
+      "12329856",
+      "success",
+      "67517",
+      "26"
+    ]
+  ]
+}

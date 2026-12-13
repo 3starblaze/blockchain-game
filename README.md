@@ -79,6 +79,20 @@ Each contract has its own [two-step ownership transfer](docs/architecture.md#con
 
 **Verify** in the spin history replays the saved inputs. It checks the payout calculation, not the origin of the draw.
 
+## Ethereum Sepolia
+
+We tested [ZodiacSlots](https://sepolia.etherscan.io/address/0x839cc90389357369d725bd1833a8b9f58ee1451c) and [DrandBeacon](https://sepolia.etherscan.io/address/0xd4e7026acf2b7d372fb9a4c8a1bf1bd74895d893) on Sepolia (chain ID 11155111) using revision `e131013`.
+
+1. [Bet 1](https://sepolia.etherscan.io/tx/0x71f03e07912c4c325a2fe268557d6daba1ea3bf43a4e2136174f305ca7a2db27) staked 0.000001 test ETH.
+2. The relayer verified drand quicknet round 34790570 and [published its signature](https://sepolia.etherscan.io/tx/0x1a07eb3fd930b25b0c85665ab32127656cf6c7fe3d790f3ffcca697f89c1fa0f). The beacon trusts the authorized publisher.
+3. [Settlement](https://sepolia.etherscan.io/tx/0x5d0458d4e0b3f327bc703f2c7a70626917c36db662ce5010481fc9725d5cb881) returned stops 5, 31, 30 and zero payout. The full reserve was released.
+
+See [deployment addresses](contracts/scripts/sepolia/deploy.json) and the [recorded result](contracts/scripts/sepolia/receipt.json). Each `gas` row lists transaction hash, block, status, gas used and effective gas price in wei.
+
+From the repository root, run `npm run compile -w @zodiac/contracts` and `node contracts/scripts/sepolia/relay.cjs` for a read-only check. The relayer runs once, not as a hosted service.
+
+To reproduce with your own test accounts, store three distinct hex private keys (with `0x` prefix) outside the repository in `~/.config/zodiac-sepolia/{owner,relayer,player}.key`. Fund the owner with at least 0.002 Sepolia ETH. Run `node contracts/scripts/sepolia/deploy.cjs --deploy` to deploy a new pair, fund the test accounts and place one spin. The script saves progress in ignored `run.json`. Once the target round has passed, run `node contracts/scripts/sepolia/relay.cjs --send` to publish and settle one eligible bet for that deployment.
+
 ## Tests
 
 ```bash

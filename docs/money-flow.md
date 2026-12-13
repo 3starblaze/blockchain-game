@@ -5,7 +5,7 @@ All amounts stay in the contract until somebody takes them out with a transactio
 
 ## Balances in the contract
 
-The contract keeps four kinds of money. The sum of the four is always equal to the ETH balance of the contract.
+The contract accounts for four kinds of money. Their sum equals the ETH balance for the normal operations below. ETH forced into the contract outside those operations does not give anyone extra credit.
 
 | Name | Owner | Content |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ The casino is the owner of the contract. The owner wallet deploys the contract a
 4. When the bet settles, the stake and the lock go into a pot. The payout goes from the pot to the player. The rest of the pot goes back to `houseBalance`.
 5. The owner calls `withdrawHouse` to take free bankroll out. The owner cannot take `lockedLiability` or player balances.
 
-The paytable gives a return to player of 95.90%. Thus the expected profit of the casino is 4.10% of all bets. The exact numbers come from all 32768 stop combinations. The test `packages/game-core/test/paytable.test.ts` checks them.
+For equally likely reel stops, the theoretical return to the player is 95.90% and the house edge is 4.10% before fees and integer rounding. Of 32,768 stop combinations, 9,834 pay something (30.01%) but only 1,290 pay more than the stake (3.94%). The test `packages/game-core/test/paytable.test.ts` checks these counts.
 
 The bankroll limits how many bets can be open at the same time. With a bet of 0.1 ETH, the lock is 6.45 ETH. A bankroll of 100 ETH covers 15 open bets of 0.1 ETH.
 
@@ -38,7 +38,7 @@ The player uses MetaMask. The player never gives the casino control of the walle
 4. When the round is on chain, the relayer calls `settle`. Anybody can call `settle`, also the player. The payout goes to `balanceOf[player]`.
 5. The player calls `cashout`. The contract sends the whole player balance to the player wallet.
 
-If the round never comes on chain, the player calls `refund` after 100 rounds (5 minutes on quicknet). The stake goes back to the player balance, and the lock goes back to the bankroll.
+At the target round plus 100 (five minutes later on quicknet), anybody can call `refund` if the draw is still absent from the beacon contract. The player gets the stake back and the house recovers the lock. Once published on chain, even after the timeout, a draw must be settled. The contract cannot tell whether somebody withheld a draw already available off chain.
 
 ## Example
 

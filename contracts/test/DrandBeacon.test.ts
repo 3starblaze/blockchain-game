@@ -2,11 +2,21 @@ import { expect, use } from "chai";
 import chaiAsPromised from "chai-as-promised";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { sha256 } from "viem";
-import { deployBeacon } from "./helpers";
+import hre from "hardhat";
+import { CHAIN_HASH, deployBeacon } from "./helpers";
 
 use(chaiAsPromised);
 
 describe("DrandBeacon", () => {
+  it("rejects a zero round period and an empty publication", async () => {
+    const { beacon, genesis, relayer, publishRound } = await deployBeacon();
+    await expect(hre.viem.deployContract("DrandBeacon", [CHAIN_HASH, genesis, 0n, relayer.account.address]))
+      .to.be.rejectedWith("ZeroPeriod");
+    await expect(beacon.write.publish([1n, "0x"], { account: relayer.account })).to.be.rejectedWith("BadSignature");
+    const round = await publishRound(1n);
+    expect(await beacon.read.randomnessOf([1n])).to.equal(round.randomness);
+  });
+
   it("computes the round number from the time", async () => {
     const { beacon, genesis } = await deployBeacon();
     expect(await beacon.read.latestRoundAt([genesis])).to.equal(1n);

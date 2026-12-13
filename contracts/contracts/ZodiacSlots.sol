@@ -14,7 +14,7 @@ import {IRandomnessBeacon} from "./IRandomnessBeacon.sol";
 ///      4. When the round is on the beacon, anybody calls `settle`. The payout goes to the
 ///         player balance. The rest of the stake and the lock go back to the bankroll.
 ///      5. The player calls `cashout` to get the balance back to the wallet.
-///      If the round never comes, the player can call `refund` after REFUND_AFTER_ROUNDS.
+///      After REFUND_AFTER_ROUNDS, anybody can refund if the round is still unavailable on chain.
 ///
 ///      The reel strips and the paytable are copies of `packages/game-core`.
 ///      The test `contract-parity` makes sure that both copies give the same results.
@@ -95,12 +95,14 @@ contract ZodiacSlots {
     error UnknownBet();
     error BetNotPending();
     error RoundNotPublished(uint64 round);
+    error RoundAlreadyPublished(uint64 round);
     error TooEarlyForRefund();
     error NothingToCashOut();
     error TransferFailed();
     error Reentrancy();
 
     constructor(IRandomnessBeacon beacon_, uint256 minBet_, uint256 maxBet_) payable {
+        _validateLimits(minBet_, maxBet_);
         beacon = beacon_;
         owner = msg.sender;
         minBet = minBet_;
@@ -140,6 +142,7 @@ contract ZodiacSlots {
     }
 
     function setLimits(uint256 minBet_, uint256 maxBet_) external onlyOwner {
+        _validateLimits(minBet_, maxBet_);
         minBet = minBet_;
         maxBet = maxBet_;
         emit LimitsChanged(minBet_, maxBet_);
@@ -195,6 +198,7 @@ contract ZodiacSlots {
         if (bet.status == Status.None) revert UnknownBet();
         if (bet.status != Status.Pending) revert BetNotPending();
         if (beacon.latestRoundAt(block.timestamp) < bet.round + REFUND_AFTER_ROUNDS) revert TooEarlyForRefund();
+        if (beacon.randomnessOf(bet.round) != bytes32(0)) revert RoundAlreadyPublished(bet.round);
 
         bet.status = Status.Refunded;
         lockedLiability -= bet.locked;
@@ -262,6 +266,10 @@ contract ZodiacSlots {
     }
 
     // ---- internal ----------------------------------------------------------
+
+    function _validateLimits(uint256 minBet_, uint256 maxBet_) internal pure {
+        if (minBet_ == 0 || minBet_ > maxBet_ || maxBet_ > type(uint96).max) revert BetOutOfRange();
+    }
 
     function _lineMultiplier(uint8 a, uint8 b, uint8 c) internal pure returns (uint256) {
         if (a == b && b == c) return signMultiplier(a);

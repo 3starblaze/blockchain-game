@@ -94,6 +94,9 @@ export class SimulatedCasino {
     this.now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.minBet = opts.minBet ?? 10n ** 15n;
     this.maxBet = opts.maxBet ?? 10n ** 17n;
+    if (this.minBet <= 0n || this.minBet > this.maxBet || this.maxBet > (1n << 96n) - 1n) {
+      throw new CasinoError("BetOutOfRange");
+    }
   }
 
   // ---- helpers -------------------------------------------------------------
@@ -226,12 +229,13 @@ export class SimulatedCasino {
     return bet;
   }
 
-  /** If the round never comes, the player can take the bet back after `REFUND_AFTER_ROUNDS`. */
+  /** After the timeout, anybody can refund a bet whose round is still unavailable. */
   refund(betId: bigint): Bet {
     const bet = this.bets.get(betId);
     if (!bet) throw new CasinoError("UnknownBet");
     if (bet.status !== "pending") throw new CasinoError("BetNotPending");
     if (this.currentRound() < bet.round + REFUND_AFTER_ROUNDS) throw new CasinoError("TooEarlyForRefund");
+    if (this.beacon.roundIfPublished(bet.round, this.now())) throw new CasinoError("RoundAlreadyPublished");
     this.lockedLiability -= bet.locked;
     this.houseBalance += bet.locked;
     this.balances.set(bet.player, this.balanceOf(bet.player) + bet.amount);

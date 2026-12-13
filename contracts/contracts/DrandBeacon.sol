@@ -9,8 +9,7 @@ import {IRandomnessBeacon, IDrandSignatureVerifier} from "./IRandomnessBeacon.so
 ///      The random value is `sha256(signature)`, as drand defines it.
 ///      If the owner sets a verifier, the beacon also checks the BLS signature.
 ///      Without a verifier, the players must trust the relayer for the signature.
-///      The relayer still cannot pick a round before it exists, because `publish`
-///      rejects future rounds, and every round is public on the drand network.
+///      The time check prevents early publication, but cannot authenticate a draw.
 contract DrandBeacon is IRandomnessBeacon {
     bytes32 public immutable chainHash;
     uint64 public immutable genesisTime;
@@ -33,8 +32,10 @@ contract DrandBeacon is IRandomnessBeacon {
     error RoundInFuture(uint64 round, uint64 latest);
     error AlreadyPublished(uint64 round);
     error BadSignature(uint64 round);
+    error ZeroPeriod();
 
     constructor(bytes32 chainHash_, uint64 genesisTime_, uint64 period_, address relayer) {
+        if (period_ == 0) revert ZeroPeriod();
         chainHash = chainHash_;
         genesisTime = genesisTime_;
         period = period_;
@@ -70,7 +71,9 @@ contract DrandBeacon is IRandomnessBeacon {
         uint64 latest = latestRoundAt(block.timestamp);
         if (round > latest) revert RoundInFuture(round, latest);
         if (_randomness[round] != bytes32(0)) revert AlreadyPublished(round);
-        if (address(verifier) != address(0) && !verifier.verify(round, signature)) revert BadSignature(round);
+        if (signature.length == 0 || (address(verifier) != address(0) && !verifier.verify(round, signature))) {
+            revert BadSignature(round);
+        }
 
         bytes32 randomness = sha256(signature);
         _randomness[round] = randomness;

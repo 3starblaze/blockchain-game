@@ -65,6 +65,17 @@ export const zodiacSlotsAbi = [
         "type": "uint64"
       }
     ],
+    "name": "RoundAlreadyPublished",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint64",
+        "name": "round",
+        "type": "uint64"
+      }
+    ],
     "name": "RoundNotPublished",
     "type": "error"
   },
@@ -889,6 +900,11 @@ export const drandBeaconAbi = [
       }
     ],
     "name": "RoundInFuture",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ZeroPeriod",
     "type": "error"
   },
   {

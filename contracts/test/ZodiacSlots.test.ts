@@ -3,7 +3,8 @@ import chaiAsPromised from "chai-as-promised";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { parseEther, parseEventLogs } from "viem";
 import { MAX_TOTAL_MULTIPLIER, maxPayoutFor, resolveSpin } from "@zodiac/game-core";
-import { deployCasino, PERIOD } from "./helpers";
+import hre from "hardhat";
+import { deployBeacon, deployCasino, PERIOD } from "./helpers";
 
 use(chaiAsPromised);
 
@@ -109,10 +110,49 @@ describe("ZodiacSlots", () => {
       await ctx.slots.write.refund([ev.betId]);
       expect(await ctx.slots.read.balanceOf([ctx.alice.account.address])).to.equal(BET);
       expect(await ctx.slots.read.houseBalance()).to.equal(parseEther("100"));
+      expect(await ctx.slots.read.lockedLiability()).to.equal(0n);
+      expect(await ctx.publicClient.getBalance({ address: ctx.slots.address })).to.equal(parseEther("100") + BET);
+      await expect(ctx.slots.write.refund([ev.betId])).to.be.rejectedWith("BetNotPending");
+      await expect(ctx.slots.write.settle([ev.betId])).to.be.rejectedWith("BetNotPending");
+    });
+
+    it("settles rather than refunds a round published after timeout", async () => {
+      const ctx = await deployCasino();
+      const ev = await spinOnce(ctx);
+      await time.increase(Number((100n + 3n) * PERIOD));
+      const r = await ctx.publishRound(ev.round);
+      const before = await ctx.slots.read.houseBalance();
+      await expect(ctx.slots.write.refund([ev.betId])).to.be.rejectedWith("RoundAlreadyPublished");
+      expect(await ctx.slots.read.houseBalance()).to.equal(before);
+      expect(await ctx.slots.read.lockedLiability()).to.equal(ev.locked);
+      expect(await ctx.slots.read.balanceOf([ctx.alice.account.address])).to.equal(0n);
+      await ctx.slots.write.settle([ev.betId], { account: ctx.bob.account });
+      const payout = resolveSpin(r.randomness, ev.betId, BET).payout;
+      expect(await ctx.slots.read.balanceOf([ctx.alice.account.address])).to.equal(payout);
+      expect(await ctx.slots.read.lockedLiability()).to.equal(0n);
+      expect(await ctx.slots.read.houseBalance()).to.equal(before + ev.locked + BET - payout);
+      expect(await ctx.publicClient.getBalance({ address: ctx.slots.address })).to.equal(parseEther("100") + BET);
+      await expect(ctx.slots.write.refund([ev.betId])).to.be.rejectedWith("BetNotPending");
+      await expect(ctx.slots.write.settle([ev.betId])).to.be.rejectedWith("BetNotPending");
     });
   });
 
   describe("limits and access", () => {
+    it("validates constructor and updated limits against packed bet storage", async () => {
+      const { beacon } = await deployBeacon();
+      const max = (1n << 96n) - 1n;
+      for (const [min, upper] of [[0n, 1n], [2n, 1n], [1n, max + 1n]]) {
+        await expect(hre.viem.deployContract("ZodiacSlots", [beacon.address, min, upper])).to.be.rejectedWith("BetOutOfRange");
+      }
+      const slots = await hre.viem.deployContract("ZodiacSlots", [beacon.address, 1n, max]);
+      for (const [min, upper] of [[0n, 1n], [2n, 1n], [1n, max + 1n]]) {
+        await expect(slots.write.setLimits([min, upper])).to.be.rejectedWith("BetOutOfRange");
+      }
+      expect(await slots.read.minBet()).to.equal(1n);
+      expect(await slots.read.maxBet()).to.equal(max);
+      expect(maxPayoutFor(max) - max < (1n << 128n)).to.equal(true);
+    });
+
     it("rejects bets outside the limits", async () => {
       const ctx = await deployCasino();
       await expect(spinOnce(ctx, parseEther("0.0001"))).to.be.rejectedWith("BetOutOfRange");

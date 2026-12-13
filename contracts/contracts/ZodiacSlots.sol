@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IRandomnessBeacon} from "./IRandomnessBeacon.sol";
+import {TwoStepOwnable} from "./TwoStepOwnable.sol";
 
 /// @title ZodiacSlots
 /// @notice A 3x3 slot machine with 5 paylines. The 12 zodiac signs are the symbols.
@@ -18,7 +19,7 @@ import {IRandomnessBeacon} from "./IRandomnessBeacon.sol";
 ///
 ///      The reel strips and the paytable are copies of `packages/game-core`.
 ///      The test `contract-parity` makes sure that both copies give the same results.
-contract ZodiacSlots {
+contract ZodiacSlots is TwoStepOwnable {
     // ---- game constants ----------------------------------------------------
 
     uint256 public constant STRIP_LENGTH = 32;
@@ -53,7 +54,6 @@ contract ZodiacSlots {
     }
 
     IRandomnessBeacon public immutable beacon;
-    address public owner;
     uint256 public minBet;
     uint256 public maxBet;
 
@@ -85,9 +85,7 @@ contract ZodiacSlots {
     event SpinRefunded(uint256 indexed betId, address indexed player, uint256 amount);
     event CashedOut(address indexed player, uint256 amount);
     event LimitsChanged(uint256 minBet, uint256 maxBet);
-    event OwnerChanged(address indexed newOwner);
 
-    error NotOwner();
     error ZeroAmount();
     error BetOutOfRange();
     error InsufficientBalance();
@@ -104,18 +102,12 @@ contract ZodiacSlots {
     constructor(IRandomnessBeacon beacon_, uint256 minBet_, uint256 maxBet_) payable {
         _validateLimits(minBet_, maxBet_);
         beacon = beacon_;
-        owner = msg.sender;
         minBet = minBet_;
         maxBet = maxBet_;
         if (msg.value > 0) {
             houseBalance = msg.value;
             emit HouseFunded(msg.sender, msg.value);
         }
-    }
-
-    modifier onlyOwner() {
-        if (msg.sender != owner) revert NotOwner();
-        _;
     }
 
     modifier nonReentrant() {
@@ -146,11 +138,6 @@ contract ZodiacSlots {
         minBet = minBet_;
         maxBet = maxBet_;
         emit LimitsChanged(minBet_, maxBet_);
-    }
-
-    function transferOwnership(address newOwner) external onlyOwner {
-        owner = newOwner;
-        emit OwnerChanged(newOwner);
     }
 
     // ---- player ------------------------------------------------------------

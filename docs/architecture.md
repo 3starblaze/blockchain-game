@@ -32,6 +32,11 @@ The contract has a copy of the strips and the paytable, because Solidity cannot 
 
 `DrandBeacon` keeps drand rounds on chain. `ZodiacSlots` keeps the money and runs the bets. [Money flow](money-flow.md) tells the steps.
 
+Each contract has its own owner. To change it, the owner calls `transferOwnership(newOwner)`
+with a nonzero address. The current owner keeps all permissions until that address calls
+`acceptOwnership()` on the same contract. Check `pendingOwner()` for the nomination. The
+owner can replace it or call `cancelOwnershipTransfer()` before acceptance.
+
 Hardhat uses the solc-js compiler from npm. Thus the build works on machines that cannot connect to `binaries.soliditylang.org`.
 
 The scripts are:

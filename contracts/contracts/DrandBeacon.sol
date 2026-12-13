@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IRandomnessBeacon, IDrandSignatureVerifier} from "./IRandomnessBeacon.sol";
+import {TwoStepOwnable} from "./TwoStepOwnable.sol";
 
 /// @title DrandBeacon
 /// @notice Keeps drand rounds on chain, so that contracts can read them.
@@ -10,12 +11,11 @@ import {IRandomnessBeacon, IDrandSignatureVerifier} from "./IRandomnessBeacon.so
 ///      If the owner sets a verifier, the beacon also checks the BLS signature.
 ///      Without a verifier, the players must trust the relayer for the signature.
 ///      The time check prevents early publication, but cannot authenticate a draw.
-contract DrandBeacon is IRandomnessBeacon {
+contract DrandBeacon is IRandomnessBeacon, TwoStepOwnable {
     bytes32 public immutable chainHash;
     uint64 public immutable genesisTime;
     uint64 public immutable period;
 
-    address public owner;
     IDrandSignatureVerifier public verifier;
     mapping(address => bool) public isRelayer;
 
@@ -24,9 +24,7 @@ contract DrandBeacon is IRandomnessBeacon {
     event RoundPublished(uint64 indexed round, bytes32 randomness, bytes signature);
     event RelayerSet(address indexed relayer, bool allowed);
     event VerifierSet(address indexed verifier);
-    event OwnerChanged(address indexed newOwner);
 
-    error NotOwner();
     error NotRelayer();
     error ZeroRound();
     error RoundInFuture(uint64 round, uint64 latest);
@@ -39,14 +37,8 @@ contract DrandBeacon is IRandomnessBeacon {
         chainHash = chainHash_;
         genesisTime = genesisTime_;
         period = period_;
-        owner = msg.sender;
         isRelayer[relayer] = true;
         emit RelayerSet(relayer, true);
-    }
-
-    modifier onlyOwner() {
-        if (msg.sender != owner) revert NotOwner();
-        _;
     }
 
     function setRelayer(address relayer, bool allowed) external onlyOwner {
@@ -57,11 +49,6 @@ contract DrandBeacon is IRandomnessBeacon {
     function setVerifier(IDrandSignatureVerifier verifier_) external onlyOwner {
         verifier = verifier_;
         emit VerifierSet(address(verifier_));
-    }
-
-    function transferOwnership(address newOwner) external onlyOwner {
-        owner = newOwner;
-        emit OwnerChanged(newOwner);
     }
 
     /// @notice Store the signature of a drand round.
